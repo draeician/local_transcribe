@@ -758,3 +758,22 @@ and the preflight ancestry, the feature worktree was removed, the local and
 remote feature branch deleted, and the WIP marker removed. Durable
 deployment/rollback artifacts and evidence were retained for the production
 window.
+
+## 25. Fast routine status and explicit, shared audits (PERF-FAST-STATUS, 2026-12-11)
+
+**Decision.** Routine operational status must minimize filesystem operations, especially over NFS. Expensive validation and compatibility exports must be explicit, and shared data must not be scanned repeatedly.
+
+**Context.** On minion-26 the production queue held 11,575 execution records and 9,503 completed executions. `lt status` previously opened and parsed every execution JSON, checked completed transcript files one by one, and repeated most of that work to regenerate `batch_status.json` every run. Measured medians were 21.18 s for the default command and ~10 s with compatibility output disabled. The workload is dominated by per-record network metadata and content reads, not by the number of queue states.
+
+**Implementation rules.**
+
+- Default `lt status` enumerates each state directory once with `os.scandir()` and counts `*.json` names. It does not sort, open execution records, stat individual entries, enumerate transcript directories, or check transcript files. It performs no compatibility write and states that transcript validation was not performed.
+- Worker lock/slot/state reporting is preserved, including multi-worker slots. Status inspection disables the `processing/*.json` owner fallback so routine counting opens no execution record; slot lock metadata and diagnostic worker state supply the current job when available.
+- `--validate` parses each completed execution at most once and resolves the expected transcript from the recorded authoritative `output_path`, falling back to the canonical publisher filename under the configured transcripts root only when no path is recorded. It issues one `os.stat()` per unique path and classifies present, missing, empty, non-regular, inaccessible, or unreadable-record outcomes. It never parses transcript JSON.
+- `--write-compat` is opt-in and reuses the same scan, execution cache, and transcript-probe cache as `--validate`. `--no-write-compat` remains accepted. Compatibility schema and per-source rank/updated-at selection are preserved.
+- A missing or unreadable state directory is reported as `unavailable` with its error and excluded from the total. Directory counts are a live view, not a transactional snapshot while workers are active.
+- The existing compatibility publisher (`JsonStatusStore`/`safe_write_json`) is not atomic (it truncates and rewrites in place). This deficiency is recorded rather than silently changed in this performance task.
+
+**Consequences.** Normal status is bounded by six directory enumerations and runs in under a second on the measured NFS queue. Auditing and compatibility export remain available but intentionally cost one read per required execution and one metadata lookup per unique transcript. Integrations that assumed `lt status` wrote `batch_status.json` must opt in with `--write-compat` or continue using `lt report`.
+
+**Out of scope.** No database, cache, background indexer, new dependency, queue/transcript filename change, migration, worker scheduling/lock/reservation/generation change, or unrelated refactor. The separate missing-transcript completion observation is not repaired here.

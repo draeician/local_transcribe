@@ -1,5 +1,17 @@
 # What's New
 
+## 0.10.0 — Fast queue status and explicit audits (2026-12-11)
+
+- **`lt status` is cheap again.** It counts execution JSON directory entries and opens no execution or transcript files. On the production NFS queue (11,575 records) the median run dropped from 21.18 s to 0.65 s.
+- **Transcript checks are explicit.** `lt status --validate` reads each completed execution once and issues one `stat()` for its expected transcript. It reports present, missing, empty, non-regular, inaccessible, or unreadable-record cases. It checks file metadata only; `lt verify` still validates transcript contents.
+- **Compatibility export is opt-in.** `lt status --write-compat` regenerates `batch_status.json`; `--no-write-compat` remains accepted. Combined `--validate --write-compat` shares one queue scan, one parse per record, and one lookup per transcript path.
+- **Truthful directory reporting.** A missing or unreadable state directory is shown as `unavailable`, with a warning, instead of being counted as empty.
+- **Migration:** add `--write-compat` to any script that assumed `lt status` wrote `batch_status.json`. `lt report` behavior is unchanged.
+
+Docs: [CHANGELOG.md](../CHANGELOG.md) · [docs/QUEUE_OPERATOR.md](QUEUE_OPERATOR.md) · [SPEC-queue.md](../SPEC-queue.md)
+
+---
+
 ## 0.9.0 — Concurrent NFSv3 workers (2026-11-14)
 
 - **More than one worker.** `queue.max_workers` (default 1) is how many jobs the queue may run at once, across hosts. Extra workers stay in `--standby` until a slot frees. `worker.concurrency` (default 1) caps how many workers one host starts.

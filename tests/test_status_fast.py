@@ -1,0 +1,670 @@
+"""Filesystem-operation limits for queue status and explicit audit modes."""
+
+from __future__ import annotations
+
+import json
+import os
+from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from local_transcribe.cli import app
+from local_transcribe.services.queue_models import Execution
+from local_transcribe.services.queue_paths import initialize_queue_layout
+from local_transcribe.services.queue_reporting import (
+    build_compat_batch_status,
+    summarize_queue,
+)
+from local_transcribe.services.worker_slots import try_acquire_slot
+
+runner = CliRunner()
+
+
+def _queue(tmp_path: Path) -> Path:
+    q = tmp_path / "q"
+    initialize_queue_layout(q)
+    return q
+
+
+def _write_execution(
+    queue: Path,
+    *,
+    execution_id: str,
+    status: str,
+    source_key: str = "youtube:dQw4w9WgXcQ",
+    source: str = "https://youtu.be/dQw4w9WgXcQ",
+    source_type: str = "youtube",
+    generation: int = 1,
+    updated_at: str = "2026-11-01T10:00:00+00:00",
+    output_path: str | None = None,
+) -> Path:
+    execution = Execution(
+        execution_id=execution_id,
+        source_key=source_key,
+        generation=generation,
+        source=source,
+        source_type=source_type,  # type: ignore[arg-type]
+        status=status,  # type: ignore[arg-type]
+        created_at=updated_at,
+        updated_at=updated_at,
+        available_at=updated_at,
+        output_path=output_path,
+    )
+    path = queue / status / f"{execution_id}.json"
+    path.write_text(json.dumps(execution.to_dict()), encoding="utf-8")
+    return path
+
+
+def _under(path: str | os.PathLike[str], root: Path) -> bool:
+    try:
+        Path(path).relative_to(root)
+    except ValueError:
+        return False
+    return True
+
+
+@dataclass
+class FsOps:
+    """Record filesystem calls made by the code under test."""
+
+    scandir_dirs: list[str] = field(default_factory=list)
+    stat_paths: list[str] = field(default_factory=list)
+    read_paths: list[str] = field(default_factory=list)
+    write_paths: list[str] = field(default_factory=list)
+    removed_paths: list[str] = field(default_factory=list)
+
+    def execution_reads(self, queue: Path) -> list[str]:
+        return [
+            path
+            for path in self.read_paths
+            if _under(path, queue) and Path(path).parent.name in {
+                "pending",
+                "processing",
+                "retry",
+                "completed",
+                "failed",
+                "cancelled",
+            }
+        ]
+
+
+@contextmanager
+def _record_fs(monkeypatch: pytest.MonkeyPatch) -> Iterator[FsOps]:
+    ops = FsOps()
+    real_scandir = os.scandir
+    real_stat = os.stat
+    real_read_text = Path.read_text
+    real_write_text = Path.write_text
+    real_unlink = Path.unlink
+
+    def scandir(path: str | os.PathLike[str]):  # type: ignore[no-untyped-def]
+        ops.scandir_dirs.append(os.path.normpath(os.fspath(path)))
+        return real_scandir(path)
+
+    def stat(path: str | os.PathLike[str], *args, **kwargs):  # type: ignore[no-untyped-def]
+        ops.stat_paths.append(os.path.normpath(os.fspath(path)))
+        return real_stat(path, *args, **kwargs)
+
+    def read_text(self: Path, *args, **kwargs):  # type: ignore[no-untyped-def]
+        ops.read_paths.append(os.path.normpath(str(self)))
+        return real_read_text(self, *args, **kwargs)
+
+    def write_text(self: Path, *args, **kwargs):  # type: ignore[no-untyped-def]
+        ops.write_paths.append(os.path.normpath(str(self)))
+        return real_write_text(self, *args, **kwargs)
+
+    def unlink(self: Path, *args, **kwargs):  # type: ignore[no-untyped-def]
+        ops.removed_paths.append(os.path.normpath(str(self)))
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    monkeypatch.setattr(os, "stat", stat)
+    monkeypatch.setattr(Path, "read_text", read_text)
+    monkeypatch.setattr(Path, "write_text", write_text)
+    monkeypatch.setattr(Path, "unlink", unlink)
+    yield ops
+
+
+def _status(tmp_path: Path, queue: Path, *extra: str):  # type: ignore[no-untyped-def]
+    return runner.invoke(
+        app,
+        [
+            "status",
+            "--queue-dir",
+            str(queue),
+            "--output-dir",
+            str(tmp_path / "compat-out"),
+            *extra,
+        ],
+    )
+
+
+def test_default_status_counts_directory_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    q = _queue(tmp_path)
+    expected = {
+        "pending": 2,
+        "processing": 1,
+        "retry": 1,
+        "completed": 3,
+        "failed": 2,
+        "cancelled": 1,
+    }
+    for status, count in expected.items():
+        for index in range(count):
+            _write_execution(
+                q,
+                execution_id=f"{status}-{index}",
+                status=status,
+                source_key=f"youtube:{status}{index:08d}",
+            )
+
+    summary = summarize_queue(q)
+    assert summary.total == sum(expected.values())
+    assert summary.counts == expected
+    assert summary.scan_complete
+
+    result = _status(tmp_path, q)
+    assert result.exit_code == 0, result.output
+    assert "Total" in result.output
+    assert str(sum(expected.values())) in result.output
+    for status in expected:
+        assert status in result.output
+
+
+def test_default_status_opens_no_execution_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    q = _queue(tmp_path)
+    for index in range(5):
+        _write_execution(q, execution_id=f"completed-{index}", status="completed")
+
+    with _record_fs(monkeypatch) as ops:
+        result = _status(tmp_path, q)
+    assert result.exit_code == 0, result.output
+    assert ops.execution_reads(q) == []
+
+
+def test_default_status_performs_zero_transcript_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    q = _queue(tmp_path)
+    transcripts = tmp_path / "transcripts"
+    transcripts.mkdir()
+    expected = transcripts / "dQw4w9WgXcQ.json"
+    expected.write_text('{"transcript": "x"}', encoding="utf-8")
+    _write_execution(
+        q,
+        execution_id="completed-0",
+        status="completed",
+        output_path=str(expected),
+    )
+
+    with _record_fs(monkeypatch) as ops:
+        result = _status(tmp_path, q)
+    assert result.exit_code == 0, result.output
+    assert not [path for path in ops.stat_paths if _under(path, transcripts)]
+    assert "Transcript validation: not performed" in result.output
+
+
+def test_default_status_never_creates_or_rewrites_compat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    q = _queue(tmp_path)
+    _write_execution(q, execution_id="pending-0", status="pending")
+    compat = tmp_path / "compat-out" / "batch_status.json"
+    compat.parent.mkdir()
+    compat.write_text('{"keep": true}\n', encoding="utf-8")
+
+    result = _status(tmp_path, q)
+    assert result.exit_code == 0, result.output
+    assert compat.read_text(encoding="utf-8") == '{"keep": true}\n'
+
+    other = tmp_path / "other-out"
+    result = runner.invoke(
+        app, ["status", "--queue-dir", str(q), "--output-dir", str(other)]
+    )
+    assert result.exit_code == 0, result.output
+    assert not (other / "batch_status.json").exists()
+
+
+def test_validate_detects_present_missing_and_empty(
+    tmp_path: Path,
+) -> None:
+    q = _queue(tmp_path)
+    transcripts = tmp_path / "transcripts"
+    transcripts.mkdir()
+    present = transcripts / "present.json"
+    present.write_text('{"transcript": "ok"}', encoding="utf-8")
+    empty = transcripts / "empty.json"
+    empty.write_bytes(b"")
+
+    _write_execution(
+        q,
+        execution_id="present",
+        status="completed",
+        source_key="youtube:present0001",
+        output_path=str(present),
+    )
+    _write_execution(
+        q,
+        execution_id="missing",
+        status="completed",
+        source_key="youtube:missing0001",
+        output_path=str(transcripts / "missing.json"),
+    )
+    _write_execution(
+        q,
+        execution_id="empty",
+        status="completed",
+        source_key="youtube:empty000001",
+        output_path=str(empty),
+    )
+    _write_execution(
+        q,
+        execution_id="not-regular",
+        status="completed",
+        source_key="youtube:notregular1",
+        output_path=str(transcripts),
+    )
+
+    summary = summarize_queue(q, validate=True, transcripts_root=transcripts)
+    assert summary.transcript_validation == "metadata_only"
+    assert summary.completed_transcript_present == 1
+    assert summary.completed_transcript_missing == 1
+    assert summary.completed_transcript_empty == 1
+    assert summary.completed_transcript_not_regular == 1
+
+    result = _status(tmp_path, q, "--validate")
+    assert result.exit_code == 0, result.output
+    assert "completed (transcript file present)" in result.output
+    assert "transcript missing" in result.output
+    assert "transcript empty" in result.output
+    assert "transcript not a regular file" in result.output
+    assert "Contents were not validated" in result.output
+
+
+def test_validation_uses_direct_lookup_not_directory_enumeration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    q = _queue(tmp_path)
+    transcripts = tmp_path / "transcripts"
+    transcripts.mkdir()
+    expected = transcripts / "expected0001.json"
+    expected.write_text('{"transcript": "ok"}', encoding="utf-8")
+    for index in range(10):
+        (transcripts / f"unrelated-{index}.json").write_text("{}", encoding="utf-8")
+    _write_execution(
+        q,
+        execution_id="completed-0",
+        status="completed",
+        source_key="youtube:expected0001",
+        output_path=str(expected),
+    )
+
+    with _record_fs(monkeypatch) as ops:
+        summary = summarize_queue(q, validate=True, transcripts_root=transcripts)
+    assert summary.completed_transcript_present == 1
+    assert str(transcripts) not in ops.scandir_dirs
+    transcript_stats = [path for path in ops.stat_paths if _under(path, transcripts)]
+    assert transcript_stats == [os.path.normpath(str(expected))]
+
+
+def test_combined_validate_and_compat_scan_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    q = _queue(tmp_path)
+    transcripts = tmp_path / "transcripts"
+    transcripts.mkdir()
+    for index in range(3):
+        output = transcripts / f"video{index:07d}.json"
+        output.write_text('{"transcript": "ok"}', encoding="utf-8")
+        _write_execution(
+            q,
+            execution_id=f"completed-{index}",
+            status="completed",
+            source_key=f"youtube:video{index:07d}",
+            output_path=str(output),
+        )
+    _write_execution(q, execution_id="pending-0", status="pending")
+
+    with _record_fs(monkeypatch) as ops:
+        result = _status(tmp_path, q, "--validate", "--write-compat")
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "compat-out" / "batch_status.json").is_file()
+
+    state_dirs = {
+        "pending",
+        "processing",
+        "retry",
+        "completed",
+        "failed",
+        "cancelled",
+    }
+    scanned = Counter(
+        Path(path).name for path in ops.scandir_dirs if Path(path).name in state_dirs
+    )
+    assert scanned == Counter({name: 1 for name in state_dirs})
+
+
+def test_combined_parses_each_execution_at_most_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    q = _queue(tmp_path)
+    transcripts = tmp_path / "transcripts"
+    transcripts.mkdir()
+    for index in range(4):
+        output = transcripts / f"video{index:07d}.json"
+        output.write_text('{"transcript": "ok"}', encoding="utf-8")
+        _write_execution(
+            q,
+            execution_id=f"completed-{index}",
+            status="completed",
+            source_key=f"youtube:video{index:07d}",
+            output_path=str(output),
+        )
+    _write_execution(q, execution_id="failed-0", status="failed")
+
+    with _record_fs(monkeypatch) as ops:
+        result = _status(tmp_path, q, "--validate", "--write-compat")
+    assert result.exit_code == 0, result.output
+    reads = Counter(ops.execution_reads(q))
+    assert reads
+    assert all(count == 1 for count in reads.values()), reads
+
+
+def test_combined_stats_each_unique_transcript_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    q = _queue(tmp_path)
+    transcripts = tmp_path / "transcripts"
+    transcripts.mkdir()
+    shared = transcripts / "shared00001.json"
+    shared.write_text('{"transcript": "ok"}', encoding="utf-8")
+    other = transcripts / "other000001.json"
+    other.write_text('{"transcript": "ok"}', encoding="utf-8")
+
+    _write_execution(
+        q,
+        execution_id="completed-a",
+        status="completed",
+        source_key="youtube:shared00001",
+        output_path=str(shared),
+        updated_at="2026-11-01T10:00:00+00:00",
+    )
+    _write_execution(
+        q,
+        execution_id="completed-b",
+        status="completed",
+        source_key="youtube:shared00001",
+        output_path=str(shared),
+        updated_at="2026-11-02T10:00:00+00:00",
+    )
+    _write_execution(
+        q,
+        execution_id="completed-c",
+        status="completed",
+        source_key="youtube:other000001",
+        output_path=str(other),
+    )
+
+    with _record_fs(monkeypatch) as ops:
+        result = _status(tmp_path, q, "--validate", "--write-compat")
+    assert result.exit_code == 0, result.output
+    transcript_stats = Counter(
+        os.path.normpath(path)
+        for path in ops.stat_paths
+        if _under(path, transcripts)
+    )
+    assert transcript_stats[os.path.normpath(str(shared))] == 1
+    assert transcript_stats[os.path.normpath(str(other))] == 1
+    assert all(count == 1 for count in transcript_stats.values())
+
+
+def test_compat_schema_and_selection_semantics(tmp_path: Path) -> None:
+    q = _queue(tmp_path)
+    transcripts = tmp_path / "transcripts"
+    transcripts.mkdir()
+    completed_output = transcripts / "samevideo001.json"
+    completed_output.write_text('{"transcript": "ok"}', encoding="utf-8")
+
+    _write_execution(
+        q,
+        execution_id="completed-old",
+        status="completed",
+        source_key="youtube:samevideo001",
+        output_path=str(completed_output),
+        updated_at="2026-11-01T10:00:00+00:00",
+    )
+    _write_execution(
+        q,
+        execution_id="failed-new",
+        status="failed",
+        source_key="youtube:samevideo001",
+        updated_at="2026-11-03T10:00:00+00:00",
+    )
+    _write_execution(
+        q,
+        execution_id="completed-newer",
+        status="completed",
+        source_key="youtube:samevideo001",
+        output_path=str(completed_output),
+        updated_at="2026-11-02T10:00:00+00:00",
+    )
+
+    statuses = build_compat_batch_status(q)
+    entry = statuses["samevideo001"]
+    assert set(entry.__dict__) == {
+        "url",
+        "video_id",
+        "status",
+        "attempts",
+        "last_attempt",
+        "error_message",
+        "output_file",
+        "duration_seconds",
+    }
+    assert entry.status == "completed"
+    assert entry.last_attempt == "2026-11-02T10:00:00+00:00"
+
+
+def test_worker_reporting_remains_lock_backed(tmp_path: Path) -> None:
+    q = _queue(tmp_path)
+    held = try_acquire_slot(
+        q,
+        0,
+        extra={
+            "hostname": "worker-test",
+            "pid": 4242,
+            "current_execution_id": "exec-1",
+        },
+    )
+    assert held is not None
+    try:
+        summary = summarize_queue(q)
+        assert summary.max_workers == 1
+        assert summary.active_workers
+        lines = "\n".join(summary.worker_lines)
+        assert "Worker cap: 1" in lines
+        assert "Active workers: 1/1" in lines
+        assert "host=worker-test" in lines
+        assert "pid=4242" in lines
+        assert "job=exec-1" in lines
+    finally:
+        held.release()
+
+
+def test_legacy_cli_flags_remain_functional(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    q = _queue(tmp_path)
+    _write_execution(q, execution_id="pending-0", status="pending")
+
+    no_write = _status(tmp_path, q, "--no-write-compat")
+    assert no_write.exit_code == 0, no_write.output
+    assert not (tmp_path / "compat-out" / "batch_status.json").exists()
+
+    write = _status(tmp_path, q, "--write-compat")
+    assert write.exit_code == 0, write.output
+    assert (tmp_path / "compat-out" / "batch_status.json").is_file()
+
+    help_result = runner.invoke(app, ["status", "--help"])
+    assert help_result.exit_code == 0
+    assert "--validate" in help_result.output
+    assert "--no-write-compat" in help_result.output
+
+
+def test_non_youtube_and_multiple_generations_supported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    q = _queue(tmp_path)
+    transcripts = tmp_path / "transcripts"
+    transcripts.mkdir()
+    for name in ("local_abc123.json", "audio-stem.json", "vid12345678.json"):
+        (transcripts / name).write_text('{"transcript": "ok"}', encoding="utf-8")
+    config_dir = tmp_path / "xdg" / "local-transcribe"
+    config_dir.mkdir(parents=True)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    (config_dir / "config.yaml").write_text(
+        f"transcripts:\n  root: {transcripts}\n", encoding="utf-8"
+    )
+
+    _write_execution(
+        q,
+        execution_id="local-0",
+        status="completed",
+        source_key="local:abc123",
+        source="/tmp/audio.bin",
+        source_type="local_file",
+    )
+    _write_execution(
+        q,
+        execution_id="file-0",
+        status="completed",
+        source_key="file:audio-stem",
+        source="/tmp/audio-stem.m4a",
+        source_type="local_file",
+    )
+    _write_execution(
+        q,
+        execution_id="youtube-gen1",
+        status="completed",
+        source_key="youtube:vid12345678",
+        generation=1,
+        updated_at="2026-11-01T10:00:00+00:00",
+    )
+    _write_execution(
+        q,
+        execution_id="youtube-gen2",
+        status="completed",
+        source_key="youtube:vid12345678",
+        generation=2,
+        updated_at="2026-11-02T10:00:00+00:00",
+    )
+
+    summary = summarize_queue(q, validate=True, transcripts_root=transcripts)
+    assert summary.completed_transcript_present == 4
+
+    statuses = build_compat_batch_status(q)
+    assert statuses["vid12345678"].status == "completed"
+    assert statuses["vid12345678"].last_attempt == "2026-11-02T10:00:00+00:00"
+
+
+def test_concurrent_disappearance_does_not_crash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    q = _queue(tmp_path)
+    transcripts = tmp_path / "transcripts"
+    transcripts.mkdir()
+    output = transcripts / "vanish00001.json"
+    output.write_text('{"transcript": "ok"}', encoding="utf-8")
+    path = _write_execution(
+        q,
+        execution_id="vanishing",
+        status="completed",
+        source_key="youtube:vanish00001",
+        output_path=str(output),
+    )
+
+    real_read_text = Path.read_text
+
+    def vanishing_read_text(self: Path, *args, **kwargs):  # type: ignore[no-untyped-def]
+        if self == path:
+            path.unlink(missing_ok=True)
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", vanishing_read_text)
+
+    summary = summarize_queue(q, validate=True, transcripts_root=transcripts)
+    assert summary.counts["completed"] == 1
+    assert summary.completed_execution_unreadable == 1
+    assert summary.completed_transcript_present == 0
+
+
+def test_malformed_records_and_inaccessible_dirs_are_truthful(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    q = _queue(tmp_path)
+    malformed = q / "completed" / "malformed.json"
+    malformed.write_text("{not valid json", encoding="utf-8")
+    (q / "retry").rmdir()
+
+    summary = summarize_queue(q, validate=True)
+    assert summary.completed_execution_unreadable == 1
+    assert "retry" in summary.directory_errors
+    assert not summary.scan_complete
+
+    failing_dir = q / "failed"
+    real_scandir = os.scandir
+
+    def failing_scandir(path: str | os.PathLike[str]):  # type: ignore[no-untyped-def]
+        if Path(path) == failing_dir:
+            raise PermissionError("permission denied")
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", failing_scandir)
+    result = _status(tmp_path, q)
+    assert result.exit_code == 0, result.output
+    assert "failed/ unavailable" in result.output
+    assert "unavailable" in result.output
+
+
+def test_default_status_does_not_modify_queue_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    q = _queue(tmp_path)
+    paths = [
+        _write_execution(q, execution_id="pending-0", status="pending"),
+        _write_execution(q, execution_id="completed-0", status="completed"),
+        _write_execution(q, execution_id="failed-0", status="failed"),
+    ]
+    before = {
+        path: (path.read_bytes(), path.stat().st_mtime_ns) for path in paths
+    }
+
+    with _record_fs(monkeypatch) as ops:
+        result = _status(tmp_path, q)
+    assert result.exit_code == 0, result.output
+
+    after = {
+        path: (path.read_bytes(), path.stat().st_mtime_ns) for path in paths
+    }
+    assert after == before
+    assert not [path for path in ops.write_paths if _under(path, q)]
+    assert not [path for path in ops.removed_paths if _under(path, q)]

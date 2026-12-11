@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-12-11
+
+### Changed
+- `lt status` is now a lightweight operational command. It counts `*.json` directory entries with one `os.scandir()` per queue state directory, opens no execution records, checks no transcript files, and does not write compatibility artifacts. It explicitly reports that transcript validation was not performed.
+- `lt status --validate` performs an on-demand, metadata-only check of completed executions. Each completed record is read once and one `stat()` is issued for its expected transcript (recorded `output_path`, or the canonical `<video_id>.json` / source-key filename under the configured transcripts root). Missing, empty, non-regular, inaccessible, and unreadable-record cases are distinguished. This is a regular-file/nonzero-size check, not content validation; `lt verify` remains the integrity command.
+- `lt status --write-compat` regenerates `batch_status.json` only when requested. `--no-write-compat` is still accepted. When combined with `--validate`, both modes share one queue traversal, one parse per required execution, and one metadata lookup per unique transcript path.
+- Inaccessible or missing state directories are reported as `unavailable` and excluded from the total rather than being silently shown as empty.
+
+### Compatibility
+- Scripts or integrations that relied on `lt status` automatically regenerating `batch_status.json` must add `--write-compat` (or keep using `lt report`, whose behavior is unchanged). The compatibility schema and per-source selection semantics are preserved; missing/empty transcript error messages now describe the metadata finding instead of claiming validation.
+- `lt status` still uses the legacy `batch_status.json` view when no authoritative queue is configured.
+
+### Performance
+- On minion-26 against the production NFS queue (11,575 execution records, 9,503 completed), normal `lt status` dropped from a 21.18 s median (24.98 s worst of five) to a 0.65 s median (0.71 s worst of five), with zero execution reads and zero transcript probes. `--validate` and compatibility export remain explicit and share work when combined.
+
 ## [0.9.0] - 2026-11-14
 
 ### Added

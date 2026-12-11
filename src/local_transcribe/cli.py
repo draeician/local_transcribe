@@ -761,8 +761,16 @@ def status(
         help=f"Transcript / compat output directory (defaults to {DEFAULT_OUTPUT_DIR})",
     ),
     queue_dir: str | None = typer.Option(None, "--queue-dir", help="Queue directory override"),
+    validate: bool = typer.Option(
+        False,
+        "--validate",
+        help=(
+            "Check each completed execution's expected transcript file "
+            "(metadata only; does not validate transcript contents)"
+        ),
+    ),
     write_compat: bool = typer.Option(
-        True,
+        False,
         "--write-compat/--no-write-compat",
         help="Regenerate batch_status.json from queue authority (compatibility only)",
     ),
@@ -770,7 +778,9 @@ def status(
 ):
     """Show queue-authoritative status (worker lock + execution counts).
 
-    ``batch_status.json`` is compatibility output only, not authority.
+    Default mode counts state-directory entries only and never opens execution
+    or transcript files. ``--validate`` performs metadata-only transcript file
+    checks; ``--write-compat`` regenerates the compatibility view.
     """
     logger = configure_logging(verbose=verbose, log_file_prefix="status")
 
@@ -783,7 +793,7 @@ def status(
         from local_transcribe.services.queue_paths import QueuePathError, resolve_queue_dir
         from local_transcribe.services.queue_reporting import (
             summarize_queue,
-            write_compat_batch_status,
+            write_compat_statuses,
         )
 
         qdir: Path | None = None
@@ -795,9 +805,18 @@ def status(
             qdir = None
 
         if qdir is not None:
-            summary = summarize_queue(qdir)
+            summary = summarize_queue(
+                qdir,
+                validate=validate,
+                write_compat=write_compat,
+            )
             console.print("\n[bold]Queue Status[/bold] (authoritative)")
             console.print(f"[dim]queue: {qdir}[/dim]")
+            for name, detail in summary.directory_errors.items():
+                console.print(
+                    f"[yellow]![/yellow] {name}/ unavailable ({detail}); "
+                    "its count is not included"
+                )
             table = Table(show_header=True, header_style="bold")
             table.add_column("State")
             table.add_column("Count")
@@ -810,21 +829,55 @@ def status(
                 "failed",
                 "cancelled",
             ):
-                table.add_row(name, str(summary.counts.get(name, 0)))
-            table.add_row(
-                "completed (validated transcript)",
-                f"[green]{summary.completed_validated}[/green]",
-            )
-            if summary.completed_missing_transcript:
+                if name in summary.directory_errors:
+                    table.add_row(name, "[red]unavailable[/red]")
+                else:
+                    table.add_row(name, str(summary.counts.get(name, 0)))
+            if summary.transcript_validation == "metadata_only":
                 table.add_row(
-                    "completed (missing transcript)",
-                    f"[yellow]{summary.completed_missing_transcript}[/yellow]",
+                    "completed (transcript file present)",
+                    f"[green]{summary.completed_transcript_present}[/green]",
                 )
+                for label, count, color in (
+                    ("missing", summary.completed_transcript_missing, "yellow"),
+                    ("empty", summary.completed_transcript_empty, "yellow"),
+                    (
+                        "not a regular file",
+                        summary.completed_transcript_not_regular,
+                        "yellow",
+                    ),
+                    (
+                        "inaccessible",
+                        summary.completed_transcript_inaccessible,
+                        "yellow",
+                    ),
+                    (
+                        "execution unreadable",
+                        summary.completed_execution_unreadable,
+                        "yellow",
+                    ),
+                ):
+                    if count:
+                        table.add_row(
+                            f"completed (transcript {label})",
+                            f"[{color}]{count}[/{color}]",
+                        )
             console.print(table)
+            if summary.transcript_validation == "metadata_only":
+                console.print(
+                    "[dim]Transcript check: expected file metadata only "
+                    "(regular file, nonzero size). Contents were not validated; "
+                    "use `lt verify` for integrity checks.[/dim]"
+                )
+            else:
+                console.print(
+                    "[dim]Transcript validation: not performed "
+                    "(use --validate for metadata-only file checks).[/dim]"
+                )
             console.print(f"Worker NLM lock: {summary.worker_lock}")
             for line in summary.worker_lines:
                 console.print(line)
-            if summary.worker_state_active and not summary.worker_lines:
+            if summary.worker_state_active and not summary.active_workers:
                 console.print(
                     "Worker state: active"
                     + (
@@ -836,7 +889,7 @@ def status(
 
             if write_compat:
                 compat_path = output_path / "batch_status.json"
-                write_compat_batch_status(qdir, compat_path)
+                write_compat_statuses(summary.compat_statuses or {}, compat_path)
                 console.print(
                     f"[dim]Wrote compatibility batch_status.json → {compat_path}[/dim]"
                 )

@@ -437,7 +437,7 @@ def test_shared_lock_blocks_legacy_exclusive_acquire(tmp_path: Path) -> None:
 
 
 def test_queue_stats_and_status_show_cap(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, plain
 ) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     queue = tmp_path / "q"
@@ -445,16 +445,16 @@ def test_queue_stats_and_status_show_cap(
     cli = CliRunner()
     stats = cli.invoke(app, ["queue", "stats", "--queue-dir", str(queue)])
     assert stats.exit_code == 0, stats.output
-    assert "Worker cap: 1" in stats.output
-    assert "Active workers: none" in stats.output
+    assert "Worker cap: 1" in plain(stats.output)
+    assert "Active workers: none" in plain(stats.output)
 
     status = cli.invoke(
         app,
         ["status", "--queue-dir", str(queue), "--output-dir", str(tmp_path / "out")],
     )
     assert status.exit_code == 0, status.output
-    assert "Worker cap: 1" in status.output
-    assert "Active workers: none" in status.output
+    assert "Worker cap: 1" in plain(status.output)
+    assert "Active workers: none" in plain(status.output)
 
     doctor = cli.invoke(app, ["queue", "doctor", "--queue-dir", str(queue)])
-    assert "Worker cap: 1" in doctor.output
+    assert "Worker cap: 1" in plain(doctor.output)
