@@ -1,0 +1,203 @@
+# Task 045 — Fast queue status (PERF-FAST-STATUS)
+
+| Field | Value |
+|-------|-------|
+| **Task ID** | `PERF-FAST-STATUS` |
+| **Status** | `review` |
+| **Branch** | `perf/fast-queue-status` |
+| **Base** | `origin/main` @ `ceb869c4c864026796b0d7b1d89378238223b51e` |
+| **Type** | `perf` (intentional CLI-default change; minor release 0.9.0 → 0.10.0) |
+| **Owner** | OpenCode — ArliAI DeepSeek |
+| **Host** | `minion-26`, user `draeician`, unprivileged |
+| **Queue used for measurement** | `/opt/md2/music/youtube/transcripts/transcription-queue` (production, read-only) |
+| **Claimed** | 2026-12-11T21:10:30Z |
+| **Implementation commit** | `1c8b17175133db671e249930ecd15aa3770d8f29` (`perf(queue): eliminate redundant status filesystem operations`) |
+
+## Ownership and scope
+
+Claimed at `2026-12-11T21:10:30Z` in the repository root with a local-only
+`.local-transcribe-wip` marker (never tracked). Work started from updated
+`origin/main` in the existing checkout on `perf/fast-queue-status`. No other
+agent branch, worktree, production queue record, production compatibility file,
+worker, NFS mount, or production pipx install was modified.
+
+In scope: `lt status` filesystem cost, explicit `--validate`, opt-in
+`--write-compat`, shared work in combined mode, regression tests, docs/spec,
+version metadata, benchmarks, handoff.
+
+Out of scope: database/cache/indexer, new dependencies, migrations, queue or
+transcript filename changes, worker scheduling/locking/reservation/generation
+changes, unrelated refactors, `lt report`/`lt queue stats` behavior changes, and
+the separate missing-transcript execution observation.
+
+## Root cause (re-confirmed on current main)
+
+`summarize_queue()` used `QueueStore.list_executions()` for every state. That
+helper sorts directory globs, opens and parses every execution JSON, and is
+called again by `build_compat_batch_status()` when `lt status` regenerated
+`batch_status.json` by default. Completed records additionally called
+`transcript_is_validated()` (two metadata operations: `is_file()` then `stat()`).
+The default command therefore read all ~11.5k execution records, checked ~9.5k
+transcripts, then repeated the queue read for compatibility output. The cost is
+per-record NFS round trips, not directory count.
+
+## Implementation
+
+### Default `lt status`
+
+- One `os.scandir()` per state directory; counts `*.json` names only.
+- No sorting, execution open/parse, per-entry stat, transcript directory
+  enumeration, transcript stat, or compatibility write.
+- Explicit line: `Transcript validation: not performed`.
+- Worker NLM/slot/state reporting preserved. Status inspection disables the
+  `processing/*.json` owner fallback, so routine counting opens no execution
+  record; slot lock metadata and diagnostic worker state provide the current job
+  when available.
+- Missing/unreadable state directories print an `unavailable` warning and are
+  excluded from the total, not reported as empty.
+
+### `lt status --validate`
+
+- Reads each completed execution once.
+- Expected path = recorded authoritative `output_path`, else canonical
+  `transcript_filename(source_key)` under the configured `transcripts.root`
+  (YouTube `<video_id>.json`; local/file rules match the publisher).
+- One `os.stat()` per unique path; distinguishes present, missing, empty,
+  non-regular, inaccessible, and unreadable execution record.
+- Does not enumerate the transcript directory, open/parse transcript JSON, or
+  claim content validation. `lt verify` remains the integrity command.
+
+### `lt status --write-compat`
+
+- Opt-in; `--no-write-compat` remains accepted.
+- Reuses the same traversal, execution cache, and transcript-probe cache.
+- Compatibility schema and per-source rank/updated-at selection preserved.
+- Existing publisher (`JsonStatusStore`/`safe_write_json`) is non-atomic
+  (truncate + rewrite). This pre-existing deficiency is documented, not changed
+  in this performance task.
+
+### Combined `--validate --write-compat`
+
+One traversal, one parse per required record, one metadata lookup per unique
+transcript path.
+
+## Files changed
+
+| File | Change |
+|------|--------|
+| `src/local_transcribe/services/queue_reporting.py` | New scandir counter, execution/probe caches, explicit validate/compat builders, truthful summary fields |
+| `src/local_transcribe/services/transcript_publish.py` | Public `transcript_filename()` helper; publisher uses it |
+| `src/local_transcribe/services/worker_slots.py` | Optional `processing_owner_fallback`; status disables it |
+| `src/local_transcribe/cli.py` | `--validate`; compatibility export default off; validation/unavailable output |
+| `tests/test_status_fast.py` | 16 operation-count/behavior regression tests |
+| `tests/test_cli_batch_queue.py` | Updated status defaults/validation assertions |
+| `tests/test_worker_multi.py` | ANSI-strip test fixture only (no assertion weakened) |
+| `SPEC-queue.md`, `docs/QUEUE_OPERATOR.md`, `docs/QUEUE_DESIGN_DECISIONS.md` | Authorized behavior and decision journal |
+| `README.md`, `QUICK_REFERENCE.md`, `AGENTS.md`, `CLAUDE.md` | Command/flag documentation |
+| `CHANGELOG.md`, `docs/WHATS_NEW.md`, `pyproject.toml`, `src/local_transcribe/__init__.py`, `project_spec.md` | 0.10.0 release notes and synchronized version |
+| `HANDOFF.md` | Session handoff |
+
+## Regression coverage
+
+`tests/test_status_fast.py` covers:
+
+1. Default counts each state directory correctly.
+2. Default opens zero execution JSON files.
+3. Default performs zero transcript checks.
+4. Default creates/rewrites no compatibility JSON.
+5. Validation detects present/missing/empty transcripts.
+6. Validation uses direct lookup; transcript directory is never enumerated.
+7. Combined validation + compat scans each state directory once.
+8. Combined mode parses each execution at most once.
+9. Combined mode stats each unique transcript path at most once.
+10. Compatibility schema and selection semantics preserved.
+11. Worker slot/cap reporting remains lock-backed.
+12. Legacy `--no-write-compat`/`--write-compat` flags work.
+13. Non-YouTube sources and multiple generations resolve correctly.
+14. Concurrent disappearance does not crash.
+15. Malformed records and inaccessible directories are reported truthfully.
+16. Default status does not modify queue records.
+
+## Verification
+
+Baseline (pre-change) and candidate results are recorded in `HANDOFF.md`.
+Baseline before changes used the same checkout at `ceb869c` with system pytest
+9.0.2 plus the installed dependency site-packages: **6 failed, 383 passed, 12
+skipped**. All six were pre-existing environment-sensitive tests (one Rich/
+`CliRunner` ANSI assertion and five pytest logging-capture/I/O failures), not
+status behavior. In the isolated dev venv (pytest 9.2.0) the baseline equivalent
+had only the ANSI failure; that test now uses the repository's existing
+`plain()` ANSI-stripping fixture without weakening any assertion.
+
+Final gate after implementation:
+
+```bash
+# isolated dev venv at /tmp/opencode/perf-fast-status/venv (pytest 9.2.0)
+PYTHONPATH=src NO_COLOR=1 /tmp/opencode/perf-fast-status/venv/bin/python -m pytest -q
+# 405 passed, 12 skipped
+
+/home/draeician/.cache/uv/archive-v0/AgNpVTucKUYG49sv/bin/ruff check --config pyproject.toml src tests
+# All checks passed
+python3 -m compileall -q src tests
+# exit 0
+git diff --check
+# exit 0
+uv build --offline --out-dir /tmp/opencode/perf-fast-status/dist .
+# wheel + sdist 0.10.0
+```
+
+Isolated pipx (separate `PIPX_HOME`/`PIPX_BIN_DIR`, production pipx untouched)
+installed the 0.10.0 wheel; smoke checks confirmed `lt version`/`lt --version`,
+`status --help` flags, empty-queue default status with no compat file, and
+`--validate --write-compat` creating the compat file. Deno is absent on
+minion-26, so `lt update --dry-run` correctly refused with its prerequisite
+message rather than exercising a package update.
+
+## Performance summary (minion-26, production NFS queue)
+
+Queue: 11,575 executions (0 pending, 0 processing, 0 retry, 9,503 completed,
+256 failed, 1,816 cancelled). NFSv4.2 mount on this host (`nfs4`); the queue is
+read-only for this task.
+
+| Mode | Baseline median | Candidate median | Candidate worst |
+|------|-----------------|------------------|-----------------|
+| `lt status` | 21.18 s | **0.65 s** | 0.71 s |
+| `lt status --no-write-compat` (baseline) | 10.14 s | n/a (new default) | 13.07 s |
+| `lt status --validate` | n/a (baseline default did more) | 9.31 s | 12.20 s |
+| `lt status --write-compat` | n/a | 11.02 s | 13.62 s |
+| `lt status --validate --write-compat` | n/a | 11.38 s | 14.45 s |
+| disposable 10,000-record queue, default | n/a | 0.65 s | 0.66 s |
+
+Filesystem counts (candidate, one invocation):
+
+| Mode | scandir | execution reads | transcript probes |
+|------|---------|-----------------|-------------------|
+| default | 6 (one/state) | 0 | 0 |
+| `--validate` | 6 | 9,503 unique | 9,503 unique |
+| `--write-compat` | 6 | 11,575 unique | 9,503 unique |
+| `--validate --write-compat` | 6 | 11,575 unique | 9,503 unique |
+
+Combined mode did not repeat traversal, parsing, or transcript lookups.
+
+## Compatibility implications
+
+- External scripts that expected `lt status` to regenerate `batch_status.json`
+  must add `--write-compat` or use `lt report` (unchanged). Documented in
+  CHANGELOG, WHATS_NEW, QUEUE_OPERATOR, README, QUICK_REFERENCE, and SPEC.
+- `--no-write-compat` remains accepted.
+- Compatibility schema and source-selection semantics are preserved. Error
+  text for missing/empty transcripts now describes the metadata finding instead
+  of claiming validation.
+- Legacy direct-mode fallback when no authoritative queue is configured is
+  unchanged.
+
+## Blockers
+
+None for review. Production deployment/upgrade is not authorized. The observed
+single completed execution with a missing transcript (if still present) remains
+a separate investigation and was not repaired.
+
+## Next action
+
+Coordinator review of `perf/fast-queue-status`. Do not merge, tag, publish,
+upgrade production, or restart workers without separate authorization.
