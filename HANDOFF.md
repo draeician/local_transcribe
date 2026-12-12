@@ -2533,3 +2533,47 @@ restart workers without separate authorization.
 - Branch: `perf/fast-queue-status`
 - Implementation commit: `1c8b17175133db671e249930ecd15aa3770d8f29`
   (`perf(queue): eliminate redundant status filesystem operations`)
+- Correction commit: `ffc88881e6ba2d62d306854fa6fa9336d4d877c8`
+  (`fix(queue): correct status validation and compatibility safety`)
+
+### Review corrections — 2026-12-12
+
+Four defects found while re-reviewing the implementation against task 045 were
+corrected in `ffc8888`:
+
+1. `lt status --validate` now uses an explicit `--output-dir` as the transcript
+   root when a completed record has no recorded `output_path`. The CLI was
+   previously ignoring `-o` for validation and using the configured default.
+2. The fast scan counts only file entries, so a directory or other non-file
+   named `*.json` is not counted as an execution. `DirEntry.is_file()` uses the
+   directory-entry type on NFS; production timing did not regress (median
+   0.67 s).
+3. `--validate` reports a completed record that disappears during the scan as
+   `completed_execution_disappeared`, separate from
+   `completed_execution_unreadable`. Both appear in the table and JSON summary.
+4. `--write-compat` refuses to publish when the scan is incomplete or any
+   required execution record is unreadable or disappeared. The existing
+   `batch_status.json` is left untouched and the command exits nonzero with the
+   reason, so a partial view cannot replace a good compatibility file.
+
+Regression tests cover all four (`tests/test_status_fast.py`; 30 targeted tests).
+
+Verification on the correction tree (isolated `HOME`/`XDG_*`/`TMPDIR`, Python
+3.14.4, pytest 9.2.0):
+
+| Check | Result |
+|-------|--------|
+| Full suite | **409 passed, 12 skipped** |
+| Targeted status/reporting | **30 passed** |
+| Ruff | **All checks passed** |
+| `compileall` | exit 0 |
+| `git diff --check` | exit 0 |
+| Build | wheel + sdist **0.10.0** |
+| Isolated pipx | `lt version` / `lt --version` = **0.10.0** |
+| CLI smoke | default no compat; `--validate --write-compat` wrote it; incomplete scan refused and preserved the existing file |
+| Upgrade probe | `lt update --dry-run` refused (Deno absent) |
+| Default status, production queue, 5 runs | 0.67 / 0.65 / 0.67 / 0.69 / 0.68 s; median 0.67 s |
+
+No production deployment, worker restart, merge, tag, or release was performed.
+The review-correction documentation commit follows this code commit and contains
+the final branch head.

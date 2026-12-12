@@ -12,6 +12,7 @@
 | **Queue used for measurement** | `/opt/md2/music/youtube/transcripts/transcription-queue` (production, read-only) |
 | **Claimed** | 2026-12-11T21:10:30Z |
 | **Implementation commit** | `1c8b17175133db671e249930ecd15aa3770d8f29` (`perf(queue): eliminate redundant status filesystem operations`) |
+| **Correction commit** | `ffc88881e6ba2d62d306854fa6fa9336d4d877c8` (`fix(queue): correct status validation and compatibility safety`) |
 
 ## Ownership and scope
 
@@ -190,6 +191,52 @@ Combined mode did not repeat traversal, parsing, or transcript lookups.
   of claiming validation.
 - Legacy direct-mode fallback when no authoritative queue is configured is
   unchanged.
+
+## Review corrections — 2026-12-12
+
+Correction commit `ffc88881e6ba2d62d306854fa6fa9336d4d877c8` closes four
+defects found while re-reviewing the implementation against sections 3, 4, and 6
+of this task:
+
+1. **`--output-dir` did not drive `--validate`.** The CLI now passes an explicit
+   `--output-dir` as the transcript root used to resolve a completed record that
+   has no recorded `output_path`. Without it, validation silently used the
+   configured default root and could report a present transcript as missing.
+2. **Non-file `*.json` entries were counted as executions.** The fast scan now
+   requires a file entry (`DirEntry.is_file()`), so a directory (or other
+   non-file) named `*.json` no longer inflates counts. The production benchmark
+   confirms this does not reintroduce per-entry NFS cost (d_type is available;
+   median remained 0.65–0.69 s).
+3. **Disappearance was conflated with unreadability.** A completed record that
+   vanishes during `--validate` is now counted as
+   `completed_execution_disappeared`; malformed or unreadable records remain
+   `completed_execution_unreadable`. Both are exposed in the table and JSON
+   summary.
+4. **Partial compatibility writes could replace a good file.** `--write-compat`
+   now refuses to publish when the queue scan is incomplete or any required
+   execution record is unreadable or disappeared. The existing
+   `batch_status.json` is left untouched and the command exits nonzero with the
+   reason.
+
+Regression tests were added for all four behaviors; the concurrent-disappearance
+test now asserts the separate counter. No production code path outside `lt
+status` changed, and `lt report`/`lt queue stats` remain unchanged.
+
+Verification on the correction tree (isolated `HOME`/`XDG_*`/`TMPDIR`, Python
+3.14.4, pytest 9.2.0):
+
+| Check | Result |
+|-------|--------|
+| `pytest -q` (full suite) | **409 passed, 12 skipped** |
+| Targeted status/reporting tests | **30 passed** |
+| `ruff check --config pyproject.toml src tests` | **All checks passed** |
+| `python3 -m compileall -q src tests` | exit 0 |
+| `git diff --check` | exit 0 |
+| `uv build --offline` | wheel + sdist **0.10.0** |
+| Isolated pipx install | `lt version` / `lt --version` = **0.10.0** |
+| CLI smoke | default wrote no compat; `--validate --write-compat` wrote it; incomplete scan refused and left the file byte-identical |
+| Upgrade probe | `lt update --dry-run` correctly refused (Deno absent) |
+| Default status performance (production queue, 5 runs) | 0.67 / 0.65 / 0.67 / 0.69 / 0.68 s; median 0.67 s |
 
 ## Blockers
 
