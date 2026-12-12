@@ -87,7 +87,9 @@ class QueueStatusSummary:
     completed_transcript_not_regular: int = 0
     completed_transcript_inaccessible: int = 0
     completed_execution_unreadable: int = 0
+    completed_execution_disappeared: int = 0
     execution_records_skipped: int = 0
+    execution_records_disappeared: int = 0
     directory_errors: dict[str, str] = field(default_factory=dict)
     compat_statuses: dict[str, TranscriptStatus] | None = None
     worker_lock: str = "unknown"
@@ -104,31 +106,45 @@ class QueueStatusSummary:
         return not self.directory_errors
 
 
+@dataclass(frozen=True)
+class _ExecutionLoad:
+    execution: Execution | None
+    reason: Literal["ok", "disappeared", "unreadable"]
+
+
 class _ExecutionCache:
     """Parse each required execution record at most once per invocation."""
 
     def __init__(self) -> None:
-        self._loaded: dict[str, Execution | None] = {}
+        self._loaded: dict[str, _ExecutionLoad] = {}
         self.skipped = 0
         self.disappeared = 0
 
-    def get(self, path: Path) -> Execution | None:
+    def get(self, path: Path) -> _ExecutionLoad:
         key = os.path.normpath(str(path))
-        if key in self._loaded:
-            return self._loaded[key]
+        cached = self._loaded.get(key)
+        if cached is not None:
+            return cached
         try:
             data = json.loads(Path(path).read_text(encoding="utf-8"))
             execution = Execution.from_dict(data)
         except FileNotFoundError:
-            self.disappeared += 1
-            self._loaded[key] = None
-            return None
-        except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError):
+            result = _ExecutionLoad(execution=None, reason="disappeared")
+        except OSError as exc:
+            if exc.errno == errno.ENOENT:
+                result = _ExecutionLoad(execution=None, reason="disappeared")
+            else:
+                self.skipped += 1
+                result = _ExecutionLoad(execution=None, reason="unreadable")
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError, AttributeError):
             self.skipped += 1
-            self._loaded[key] = None
-            return None
-        self._loaded[key] = execution
-        return execution
+            result = _ExecutionLoad(execution=None, reason="unreadable")
+        else:
+            result = _ExecutionLoad(execution=execution, reason="ok")
+        if result.reason == "disappeared":
+            self.disappeared += 1
+        self._loaded[key] = result
+        return result
 
 
 class _TranscriptProbeCache:
@@ -223,6 +239,14 @@ def scan_queue_directories(
                 for entry in entries:
                     if not entry.name.endswith(".json"):
                         continue
+                    try:
+                        is_file = entry.is_file()
+                    except OSError:
+                        # Keep the entry counted if the filesystem cannot
+                        # classify it; dropping it would silently undercount.
+                        is_file = True
+                    if not is_file:
+                        continue
                     count += 1
                     if status_name in wanted:
                         paths[status_name].append(Path(entry.path))
@@ -290,10 +314,14 @@ def _validate_completed(
     summary: QueueStatusSummary,
 ) -> None:
     for path in scan.paths["completed"]:
-        execution = executions.get(path)
-        if execution is None:
-            summary.completed_execution_unreadable += 1
+        load = executions.get(path)
+        if load.execution is None:
+            if load.reason == "disappeared":
+                summary.completed_execution_disappeared += 1
+            else:
+                summary.completed_execution_unreadable += 1
             continue
+        execution = load.execution
         expected = resolve_expected_transcript(
             execution, transcripts_root=transcripts_root
         )
@@ -342,9 +370,10 @@ def _build_compat_statuses(
     best: dict[str, tuple[int, str, Execution]] = {}
     for state in STATE_DIRS:
         for path in scan.paths[state]:
-            execution = executions.get(path)
-            if execution is None:
+            load = executions.get(path)
+            if load.execution is None:
                 continue
+            execution = load.execution
             vid = _video_id_from_execution(execution)
             rank = _COMPAT_RANK.get(state, 0)
             previous = best.get(vid)
@@ -437,6 +466,7 @@ def summarize_queue(
             transcripts_root=transcripts_root,
         )
         summary.execution_records_skipped = executions.skipped
+        summary.execution_records_disappeared = executions.disappeared
 
     report = inspect_workers(
         queue_dir,
@@ -555,7 +585,9 @@ def dump_summary_json(summary: QueueStatusSummary) -> str:
         "completed_transcript_not_regular": summary.completed_transcript_not_regular,
         "completed_transcript_inaccessible": summary.completed_transcript_inaccessible,
         "completed_execution_unreadable": summary.completed_execution_unreadable,
+        "completed_execution_disappeared": summary.completed_execution_disappeared,
         "execution_records_skipped": summary.execution_records_skipped,
+        "execution_records_disappeared": summary.execution_records_disappeared,
         "worker_lock": summary.worker_lock,
         "worker_state_active": summary.worker_state_active,
         "worker_current_execution_id": summary.worker_current_execution_id,

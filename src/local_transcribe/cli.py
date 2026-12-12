@@ -785,10 +785,12 @@ def status(
     logger = configure_logging(verbose=verbose, log_file_prefix="status")
 
     try:
+        transcripts_root: Path | None = None
         if output_dir is None or not isinstance(output_dir, str):
             output_path = Path(DEFAULT_OUTPUT_DIR).expanduser()
         else:
             output_path = Path(output_dir).expanduser()
+            transcripts_root = output_path
 
         from local_transcribe.services.queue_paths import QueuePathError, resolve_queue_dir
         from local_transcribe.services.queue_reporting import (
@@ -809,6 +811,7 @@ def status(
                 qdir,
                 validate=validate,
                 write_compat=write_compat,
+                transcripts_root=transcripts_root,
             )
             console.print("\n[bold]Queue Status[/bold] (authoritative)")
             console.print(f"[dim]queue: {qdir}[/dim]")
@@ -856,6 +859,11 @@ def status(
                         summary.completed_execution_unreadable,
                         "yellow",
                     ),
+                    (
+                        "execution disappeared",
+                        summary.completed_execution_disappeared,
+                        "yellow",
+                    ),
                 ):
                     if count:
                         table.add_row(
@@ -888,6 +896,23 @@ def status(
                 )
 
             if write_compat:
+                blockers: list[str] = []
+                if not summary.scan_complete:
+                    blockers.append("queue scan is incomplete")
+                if summary.execution_records_skipped:
+                    blockers.append(
+                        f"{summary.execution_records_skipped} execution record(s) unreadable"
+                    )
+                if summary.execution_records_disappeared:
+                    blockers.append(
+                        f"{summary.execution_records_disappeared} execution record(s) disappeared"
+                    )
+                if blockers:
+                    console.print(
+                        "[red]✗[/red] Refusing to write compatibility "
+                        "batch_status.json: " + "; ".join(blockers) + "."
+                    )
+                    raise typer.Exit(1)
                 compat_path = output_path / "batch_status.json"
                 write_compat_statuses(summary.compat_statuses or {}, compat_path)
                 console.print(
@@ -926,6 +951,8 @@ def status(
         table.add_row("Failed", f"[red]{counts['failed']}[/red]")
         console.print(table)
 
+    except typer.Exit:
+        raise
     except Exception as e:
         logger.error(f"Status check failed: {e}", exc_info=verbose)
         console.print(f"[red]✗[/red] Error: {e}")

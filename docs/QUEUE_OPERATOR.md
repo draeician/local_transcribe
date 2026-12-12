@@ -126,6 +126,8 @@ lt status --validate --write-compat
 
 `--write-compat` is opt-in. Existing scripts that relied on `lt status` writing `batch_status.json` must add `--write-compat` (or call `lt report`, which keeps its existing behavior). `--no-write-compat` remains accepted for compatibility.
 
+An explicit `--output-dir` is also the transcript root for `--validate` when a completed record has no recorded output path. `--write-compat` refuses to publish if any state directory could not be scanned or any required execution record is unreadable or disappeared; the existing `batch_status.json` is left untouched so a partial view never replaces a good one.
+
 If a state directory is missing or unreadable, status prints an `unavailable` warning and excludes it from the total instead of reporting it as an empty directory.
 
 YouTube downloads still share one admission budget. Concurrent workers serialize updates to `worker/rate-limit.json` with an NLM lock.

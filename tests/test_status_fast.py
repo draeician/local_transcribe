@@ -179,6 +179,23 @@ def test_default_status_counts_directory_entries(
         assert status in result.output
 
 
+def test_default_status_ignores_non_file_json_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    q = _queue(tmp_path)
+    _write_execution(q, execution_id="completed-0", status="completed")
+    (q / "completed" / "not-an-execution.json").mkdir()
+
+    summary = summarize_queue(q)
+    assert summary.counts["completed"] == 1
+    assert summary.total == 1
+
+    result = _status(tmp_path, q)
+    assert result.exit_code == 0, result.output
+    assert "Total" in result.output
+
+
 def test_default_status_opens_no_execution_json(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -292,6 +309,31 @@ def test_validate_detects_present_missing_and_empty(
     assert "transcript empty" in result.output
     assert "transcript not a regular file" in result.output
     assert "Contents were not validated" in result.output
+
+
+def test_validate_uses_explicit_output_dir_for_fallback_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    q = _queue(tmp_path)
+    output = tmp_path / "compat-out"
+    output.mkdir()
+    (output / "fallback0001.json").write_text(
+        '{"transcript": "ok"}', encoding="utf-8"
+    )
+    _write_execution(
+        q,
+        execution_id="completed-0",
+        status="completed",
+        source_key="youtube:fallback0001",
+    )
+
+    summary = summarize_queue(q, validate=True, transcripts_root=output)
+    assert summary.completed_transcript_present == 1
+
+    result = _status(tmp_path, q, "--validate")
+    assert result.exit_code == 0, result.output
+    assert "completed (transcript file present)" in result.output
 
 
 def test_validation_uses_direct_lookup_not_directory_enumeration(
@@ -528,6 +570,41 @@ def test_legacy_cli_flags_remain_functional(
     assert "--no-write-compat" in help_result.output
 
 
+def test_write_compat_refuses_incomplete_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    q = _queue(tmp_path)
+    _write_execution(q, execution_id="pending-0", status="pending")
+    (q / "retry").rmdir()
+    compat = tmp_path / "compat-out" / "batch_status.json"
+    compat.parent.mkdir()
+    compat.write_text('{"keep": true}\n', encoding="utf-8")
+
+    result = _status(tmp_path, q, "--write-compat")
+    assert result.exit_code == 1, result.output
+    assert "Refusing to write compatibility" in result.output
+    assert "queue scan is incomplete" in result.output
+    assert compat.read_text(encoding="utf-8") == '{"keep": true}\n'
+
+
+def test_write_compat_refuses_unreadable_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    q = _queue(tmp_path)
+    (q / "completed" / "bad.json").write_text("{not valid json", encoding="utf-8")
+    compat = tmp_path / "compat-out" / "batch_status.json"
+    compat.parent.mkdir()
+    compat.write_text('{"keep": true}\n', encoding="utf-8")
+
+    result = _status(tmp_path, q, "--write-compat")
+    assert result.exit_code == 1, result.output
+    assert "Refusing to write compatibility" in result.output
+    assert "unreadable" in result.output
+    assert compat.read_text(encoding="utf-8") == '{"keep": true}\n'
+
+
 def test_non_youtube_and_multiple_generations_supported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -611,7 +688,8 @@ def test_concurrent_disappearance_does_not_crash(
 
     summary = summarize_queue(q, validate=True, transcripts_root=transcripts)
     assert summary.counts["completed"] == 1
-    assert summary.completed_execution_unreadable == 1
+    assert summary.completed_execution_disappeared == 1
+    assert summary.completed_execution_unreadable == 0
     assert summary.completed_transcript_present == 0
 
 
