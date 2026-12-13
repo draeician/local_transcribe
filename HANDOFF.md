@@ -2655,22 +2655,36 @@ both were installed into an isolated `PIPX_HOME`/`PIPX_BIN_DIR` under
 `/tmp/opencode`. Production pipx was not modified and still reports
 `local-transcribe 0.8.1`.
 
+Environment for every pipx/CLI command below:
+
+```bash
+export HOME=/tmp/opencode/task045-verify/pipx-upgrade/home
+export XDG_CONFIG_HOME=$HOME/.config
+export XDG_STATE_HOME=$HOME/.local/state
+export XDG_CACHE_HOME=$HOME/.cache
+export TMPDIR=/tmp/opencode/task045-verify/pipx-upgrade/tmp
+export PIPX_HOME=/tmp/opencode/task045-verify/pipx-upgrade/pipx
+export PIPX_BIN_DIR=/tmp/opencode/task045-verify/pipx-upgrade/bin
+export PIPX_DEFAULT_PYTHON=/usr/bin/python3.14
+export PATH=$PIPX_BIN_DIR:$PATH
+```
+
 Exact commands, outputs, and exit codes:
 
 | # | Command | Observed output | Exit |
 |---|---------|-----------------|------|
-| 1 | `uv build --offline --out-dir /tmp/opencode/task045-build/dist /tmp/opencode/task045-build/base` | `Successfully built local_transcribe-0.9.0.tar.gz` and `…-0.9.0-py3-none-any.whl` | 0 |
-| 2 | `uv build --offline --out-dir /tmp/opencode/task045-build/dist .` | `Successfully built local_transcribe-0.10.0.tar.gz` and `…-0.10.0-py3-none-any.whl` | 0 |
-| 3 | `pipx install --python /usr/bin/python3.14 <0.9.0 wheel>` | `installed package local-transcribe 0.9.0, installed using Python 3.14.4` | 0 |
+| 1 | `uv build --offline --out-dir /tmp/opencode/task045-build/dist /tmp/opencode/task045-build/base` | `Successfully built local_transcribe-0.9.0.tar.gz` and `local_transcribe-0.9.0-py3-none-any.whl` | 0 |
+| 2 | `uv build --offline --out-dir /tmp/opencode/task045-build/dist .` | `Successfully built local_transcribe-0.10.0.tar.gz` and `local_transcribe-0.10.0-py3-none-any.whl` | 0 |
+| 3 | `pipx install --python /usr/bin/python3.14 /tmp/opencode/task045-build/dist/local_transcribe-0.9.0-py3-none-any.whl` | `installed package local-transcribe 0.9.0, installed using Python 3.14.4` | 0 |
 | 4 | `lt version` / `lt --version` | `local-transcribe version 0.9.0` | 0 / 0 |
 | 5 | `pipx runpip local-transcribe show local-transcribe` | `Name: local-transcribe`; `Version: 0.9.0` | 0 |
-| 6 | `<venv-python> -c 'importlib.metadata.version("local-transcribe")'` | `0.9.0` | 0 |
-| 7 | `pipx install --force --python /usr/bin/python3.14 <0.10.0 wheel>` | `Installing to existing venv 'local-transcribe'`; `installed package local-transcribe 0.10.0` | 0 |
+| 6 | `/tmp/opencode/task045-verify/pipx-upgrade/pipx/venvs/local-transcribe/bin/python -c 'import importlib.metadata as m; print(m.version("local-transcribe"))'` | `0.9.0` | 0 |
+| 7 | `pipx install --force --python /usr/bin/python3.14 /tmp/opencode/task045-build/dist/local_transcribe-0.10.0-py3-none-any.whl` | `Installing to existing venv 'local-transcribe'`; `installed package local-transcribe 0.10.0` | 0 |
 | 8 | `lt version` / `lt --version` | `local-transcribe version 0.10.0` | 0 / 0 |
 | 9 | `pipx runpip local-transcribe show local-transcribe` | `Version: 0.10.0` | 0 |
-| 10 | `<venv-python> -c 'importlib.metadata.version("local-transcribe")'` | `0.10.0` | 0 |
-| 11 | `lt status --queue-dir <queue> --output-dir <out>` | `pending 1`; no `batch_status.json`; `Worker NLM lock: available` | 0 |
-| 12 | `lt status … --validate --write-compat` | non-empty `batch_status.json` written; `Transcript check: expected file metadata only` | 0 |
+| 10 | `/tmp/opencode/task045-verify/pipx-upgrade/pipx/venvs/local-transcribe/bin/python -c 'import importlib.metadata as m; print(m.version("local-transcribe"))'` | `0.10.0` | 0 |
+| 11 | `lt status --queue-dir /tmp/opencode/task045-verify/pipx-upgrade/queue --output-dir /tmp/opencode/task045-verify/pipx-upgrade/out` | `pending 1`; no `batch_status.json`; `Worker NLM lock: available` | 0 |
+| 12 | `lt status --queue-dir /tmp/opencode/task045-verify/pipx-upgrade/queue --output-dir /tmp/opencode/task045-verify/pipx-upgrade/out --validate --write-compat` | non-empty `batch_status.json` written; `Transcript check: expected file metadata only` | 0 |
 | 13 | `lt status --help` | help rendered | 0 |
 
 Notes: `pipx install --force` was used because `pipx upgrade` only compares
@@ -2725,6 +2739,7 @@ release/upgrade evidence.
 ### Blockers and next action
 
 No blocker. REQUIRED-1, REQUIRED-2, REQUIRED-3, and the full gate pass. Task 045
-is moved to `review/`. Correction code commit: `713e821cf8499ae01d3969497fb60f35ee2087af`; documentation
-commit follows. Next action is coordinator review only — do not merge, deploy,
-tag, release, restart workers, or change production pipx.
+is moved to `review/`. Correction code commit:
+`713e821cf8499ae01d3969497fb60f35ee2087af`; the final documentation commit
+contains this section. Next action is coordinator review only — do not merge,
+deploy, tag, release, restart workers, or change production pipx.

@@ -304,20 +304,34 @@ were installed into an isolated `PIPX_HOME`/`PIPX_BIN_DIR` under
 `/tmp/opencode`; production pipx was never modified (it still reports
 `local-transcribe 0.8.1`).
 
+Environment for every pipx/CLI command below:
+
+```bash
+export HOME=/tmp/opencode/task045-verify/pipx-upgrade/home
+export XDG_CONFIG_HOME=$HOME/.config
+export XDG_STATE_HOME=$HOME/.local/state
+export XDG_CACHE_HOME=$HOME/.cache
+export TMPDIR=/tmp/opencode/task045-verify/pipx-upgrade/tmp
+export PIPX_HOME=/tmp/opencode/task045-verify/pipx-upgrade/pipx
+export PIPX_BIN_DIR=/tmp/opencode/task045-verify/pipx-upgrade/bin
+export PIPX_DEFAULT_PYTHON=/usr/bin/python3.14
+export PATH=$PIPX_BIN_DIR:$PATH
+```
+
 Exact commands and results (all exit 0 unless stated):
 
 | Step | Command | Result |
 |------|---------|--------|
 | Build 0.9.0 | `uv build --offline --out-dir /tmp/opencode/task045-build/dist /tmp/opencode/task045-build/base` | `local_transcribe-0.9.0-py3-none-any.whl` |
 | Build 0.10.0 | `uv build --offline --out-dir /tmp/opencode/task045-build/dist .` | `local_transcribe-0.10.0-py3-none-any.whl` |
-| Install baseline | `pipx install --python /usr/bin/python3.14 <0.9.0 wheel>` | `installed package local-transcribe 0.9.0` |
+| Install baseline | `pipx install --python /usr/bin/python3.14 /tmp/opencode/task045-build/dist/local_transcribe-0.9.0-py3-none-any.whl` | `installed package local-transcribe 0.9.0` |
 | CLI check | `lt version` / `lt --version` | `local-transcribe version 0.9.0` |
 | Metadata check | `pipx runpip local-transcribe show local-transcribe` | `Version: 0.9.0` |
-| Metadata check | `python -c "importlib.metadata.version(...)"` | `0.9.0` |
-| Upgrade | `pipx install --force --python /usr/bin/python3.14 <0.10.0 wheel>` | `Installing to existing venv 'local-transcribe'`; `installed package local-transcribe 0.10.0` |
+| Metadata check | `/tmp/opencode/task045-verify/pipx-upgrade/pipx/venvs/local-transcribe/bin/python -c 'import importlib.metadata as m; print(m.version("local-transcribe"))'` | `0.9.0` |
+| Upgrade | `pipx install --force --python /usr/bin/python3.14 /tmp/opencode/task045-build/dist/local_transcribe-0.10.0-py3-none-any.whl` | `Installing to existing venv 'local-transcribe'`; `installed package local-transcribe 0.10.0` |
 | CLI check | `lt version` / `lt --version` | `local-transcribe version 0.10.0` |
 | Metadata check | `pipx runpip local-transcribe show local-transcribe` | `Version: 0.10.0` |
-| Metadata check | `python -c "importlib.metadata.version(...)"` | `0.10.0` |
+| Metadata check | `/tmp/opencode/task045-verify/pipx-upgrade/pipx/venvs/local-transcribe/bin/python -c 'import importlib.metadata as m; print(m.version("local-transcribe"))'` | `0.10.0` |
 
 `pipx install --force` is the pipx-supported upgrade path for a local wheel:
 `pipx upgrade` only compares index-sourced versions. The existing venv path was
@@ -327,9 +341,10 @@ Status smoke tests through the upgraded `0.10.0` executable (isolated queue):
 
 | Check | Result |
 |-------|--------|
-| initialize queue + enqueue one URL via installed package | exit 0; execution id printed |
-| `lt status --queue-dir <queue> --output-dir <out>` | exit 0; `pending 1`; no `batch_status.json` written |
-| `lt status ... --validate --write-compat` | exit 0; non-empty `batch_status.json` created |
+| `/tmp/opencode/task045-verify/pipx-upgrade/pipx/venvs/local-transcribe/bin/python -c "from pathlib import Path; from local_transcribe.services.queue_paths import initialize_queue_layout; initialize_queue_layout(Path('/tmp/opencode/task045-verify/pipx-upgrade/queue'))"` | exit 0 |
+| `/tmp/opencode/task045-verify/pipx-upgrade/pipx/venvs/local-transcribe/bin/python -c "from pathlib import Path; from local_transcribe.services.queue_store import QueueStore; r = QueueStore(Path('/tmp/opencode/task045-verify/pipx-upgrade/queue')).enqueue('https://youtu.be/dQw4w9WgXcQ', origin='smoke'); print(r.execution.execution_id)"` | exit 0; execution id printed |
+| `lt status --queue-dir /tmp/opencode/task045-verify/pipx-upgrade/queue --output-dir /tmp/opencode/task045-verify/pipx-upgrade/out` | exit 0; `pending 1`; no `batch_status.json` written |
+| `lt status --queue-dir /tmp/opencode/task045-verify/pipx-upgrade/queue --output-dir /tmp/opencode/task045-verify/pipx-upgrade/out --validate --write-compat` | exit 0; non-empty `batch_status.json` created |
 | `lt status --help` | exit 0 |
 
 ### Final verification gate — PASS
