@@ -362,6 +362,84 @@ Status smoke tests through the upgraded `0.10.0` executable (isolated queue):
 | Instrumented default status, production queue | 6 state scandirs, 0 execution reads, 0 transcript probes |
 | Instrumented `--validate --write-compat`, production queue | 6 state scandirs; 11,589 execution reads (all unique); 9,517 transcript probes (all unique); 0 duplicate reads/probes |
 
+## Final narrow correction — 2026-12-13 (worker attribution)
+
+Reviewed HEAD: `5dc9f9eff77420441a170c72a9de4613908a8644`. The task record was
+returned to `wip/`, status set to `wip`, and the local-only
+`.local-transcribe-wip` marker recreated. All previous corrections are
+preserved. Version remains **0.10.0**. Correction code commit:
+`9d71c1b4d23e5706f03767a22fea553f2c30c16f`.
+
+### Worker attribution — PASS
+
+`_diagnostic_execution_id()` is now used **only** when
+`report.legacy_lock == "exclusive"`. That is the only case where the shared
+`worker/state.json` is guaranteed to describe the single pre-0.9 worker holding
+the exclusive global lock. Modern slots keep their own slot lock metadata as
+the authority. If a modern slot's metadata has no `current_execution_id`, status
+reports it as unknown (`job=-`; payload value `None`) rather than borrowing
+another worker's execution from the shared diagnostic file.
+
+No directory scans, `processing/*.json` reads, persistent caches, or new
+dependencies were added. The legacy exclusive fallback and deterministic
+compatibility selection are unchanged.
+
+### Regression — PASS
+
+`tests/test_status_fast.py::test_modern_slots_do_not_reuse_shared_diagnostic_execution`:
+
+- configures `queue.max_workers: 2`;
+- holds modern slot 0 **without** `current_execution_id`;
+- holds modern slot 1 with `current_execution_id="other-worker-exec"`;
+- writes shared `worker/state.json` as active with `other-worker-exec` and
+  `slot=1`;
+- asserts `summary.worker_current_execution_id is None`;
+- asserts active payload is exactly `{0: None, 1: "other-worker-exec"}`;
+- asserts the slot 0 formatted line is `job=-` and does not contain
+  `other-worker-exec`;
+- asserts the CLI slot 0 line is `job=-` (no borrowed id) while slot 1 shows
+  `job=other-worker-exec`.
+
+Mutation proof: removing the `legacy_lock == "exclusive"` gate makes
+`summary.worker_current_execution_id == "other-worker-exec"` and fails this
+test. `test_legacy_lock_worker_state_execution_is_visible` and
+`test_compat_selection_is_deterministic_when_rank_and_timestamp_tie` still pass
+unchanged.
+
+### Verification — PASS
+
+Isolated `HOME`/`XDG_*`/`TMPDIR`; dev venv
+`/tmp/opencode/perf-fast-status/venv` (pytest 9.2.0):
+
+| Check | Result |
+|-------|--------|
+| Full suite `pytest -q` | **413 passed, 12 skipped** |
+| Targeted `tests/test_status_fast.py tests/test_cli_batch_queue.py` | **34 passed** |
+| `ruff check --config pyproject.toml src tests` | **All checks passed** |
+| `python -m compileall -q src tests` | exit 0 |
+| `git diff --check` | exit 0 |
+| `uv build --offline` | wheel + sdist **0.10.0** |
+| Default `lt status`, production queue, 5 runs | 0.68 / 0.73 / 0.67 / 0.66 / 0.68 s; median **0.68 s** |
+| Default compatibility write on production queue | none (`batch_status.json` absent) |
+| Instrumented default status, production queue | 6 state scandirs, **0** execution reads, **0** transcript probes |
+| Instrumented `--validate --write-compat`, production queue | 6 state scandirs; 11,589 unique execution reads; 9,517 unique probes; 0 duplicate reads/probes |
+
+### Isolated pipx upgrade — PASS
+
+The established procedure was rerun with the corrected package:
+
+| Step | Command | Result |
+|------|---------|--------|
+| Build 0.9.0 | `uv build --offline --out-dir /tmp/opencode/task045-build/dist /tmp/opencode/task045-build/base` | `local_transcribe-0.9.0-py3-none-any.whl` |
+| Build 0.10.0 | `uv build --offline --out-dir /tmp/opencode/task045-build/dist .` | `local_transcribe-0.10.0-py3-none-any.whl` |
+| Install baseline | `pipx install --python /usr/bin/python3.14 /tmp/opencode/task045-build/dist/local_transcribe-0.9.0-py3-none-any.whl` | `installed package local-transcribe 0.9.0` |
+| Verify baseline | `lt version`; `pipx runpip local-transcribe show local-transcribe`; `importlib.metadata.version(...)` | `0.9.0` (exit 0) |
+| Upgrade | `pipx install --force --python /usr/bin/python3.14 /tmp/opencode/task045-build/dist/local_transcribe-0.10.0-py3-none-any.whl` | `Installing to existing venv 'local-transcribe'`; `installed package local-transcribe 0.10.0` |
+| Verify upgrade | `lt version`; `pipx runpip local-transcribe show local-transcribe`; `importlib.metadata.version(...)` | `0.10.0` (exit 0) |
+| Status smoke | default `lt status`; `--validate --write-compat`; `--help` | exit 0; default wrote no compat; combined wrote it |
+
+Production pipx remains `local-transcribe 0.8.1` and was not modified.
+
 ## Next action
 
 Coordinator review of `perf/fast-queue-status`. Do not merge, tag, publish,

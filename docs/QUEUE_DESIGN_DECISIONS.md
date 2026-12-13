@@ -787,3 +787,18 @@ window.
 3. **Upgrade evidence must come from an actual pipx package upgrade.** `lt update --dry-run` does not exercise the local Python package upgrade and is not acceptable evidence. The gate builds the 0.9.0 baseline from `main` and the corrected 0.10.0 wheel, installs 0.9.0 into an isolated `PIPX_HOME`/`PIPX_BIN_DIR`, upgrades that existing installation to 0.10.0, verifies both the CLI and installed metadata (`pipx list`, `pipx runpip ... show`, `importlib.metadata`), and runs `lt status` smoke tests through the upgraded executable. Production pipx is not modified.
 
 **Consequences.** Compatibility output is reproducible under NFS directory-order changes. Legacy lock-backed workers no longer hide a known job id in status output. Release/upgrade claims for this task are backed by a real 0.9.0 → 0.10.0 isolated pipx transition rather than a dry-run probe. These corrections add no processing-record reads and do not change the fast default path: production default status remained ~0.66 s median with 6 state scandirs, 0 execution reads, and 0 transcript probes.
+
+## 27. Worker execution attribution: lock metadata is authoritative; shared diagnostic state is legacy-only (PERF-FAST-STATUS correction, 2026-12-13)
+
+**Decision.** When a modern worker slot's own lock metadata does not contain `current_execution_id`, status reports the execution as unknown. It must not fill the gap from the shared `worker/state.json`. Shared diagnostic execution state is used only for the pre-0.9 exclusive worker, where `worker.lock` proves a single writer.
+
+**Context.** Multiple modern workers write the same diagnostic `worker/state.json`. Injecting that value into whichever slot is missing an id can attribute one worker's job to another. Slot lock metadata is per-slot and is the authority; `worker/state.json` is informational only per SPEC §9.5–9.6.
+
+**Implementation rules.**
+
+- The diagnostic fallback is gated on `legacy_lock == "exclusive"`. That branch still enriches the formatted worker line and active-worker payload.
+- Modern slots use only their slot lock metadata. A missing id renders as `job=-` in worker lines and `None` in the active-worker payload.
+- No directory scans, `processing/*.json` reads, caches, or dependencies are added.
+- A regression test holds two modern slots, one without an id and one with `other-worker-exec`, and writes shared state pointing at the occupied slot. It asserts the missing slot remains unknown and the shared id is not attributed to it.
+
+**Consequences.** Status can display fewer execution ids in a transient modern-worker state, but it cannot misattribute one worker's job to another. Default status remains cheap: production median 0.68 s, 6 state scandirs, 0 execution-content reads, 0 transcript probes.

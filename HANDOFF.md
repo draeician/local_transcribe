@@ -2743,3 +2743,109 @@ is moved to `review/`. Correction code commit:
 `713e821cf8499ae01d3969497fb60f35ee2087af`; the final documentation commit
 contains this section. Next action is coordinator review only — do not merge,
 deploy, tag, release, restart workers, or change production pipx.
+
+## Task 045 final narrow correction — worker attribution (PERF-FAST-STATUS), 2026-12-13, OpenCode
+
+### State at start
+
+- Branch `perf/fast-queue-status`; fetched and verified local `HEAD` ==
+  `origin/perf/fast-queue-status` ==
+  `5dc9f9eff77420441a170c72a9de4613908a8644`.
+- Task record returned to `.crules/tasks/wip/045-fast-queue-status.md`, status
+  `wip`; local-only `.local-transcribe-wip` recreated.
+- All previous performance, compatibility, and pipx-upgrade corrections
+  preserved. Version remains **0.10.0**.
+- No merge, deploy, tag, release, worker restart, or production pipx change.
+
+### Worker attribution — PASS
+
+`src/local_transcribe/services/queue_reporting.py`:
+
+- `_diagnostic_execution_id()` is now called only when
+  `report.legacy_lock == "exclusive"`. Only the pre-0.9 exclusive lock
+  guarantees that the shared `worker/state.json` describes this single worker.
+- Modern slots use their own lock metadata as authority. A missing
+  `current_execution_id` is reported as unknown (`job=-`, payload `None`)
+  instead of borrowing another worker's execution from shared diagnostic state.
+- No directory scans, `processing/*.json` reads, caches, or dependencies were
+  added. The legacy exclusive fallback still enriches the formatted lines and
+  active-worker payload; deterministic compatibility selection is unchanged.
+
+### Regression — PASS
+
+`tests/test_status_fast.py::test_modern_slots_do_not_reuse_shared_diagnostic_execution`:
+
+- configures `queue.max_workers: 2` via the isolated XDG config;
+- holds modern slot 0 without `current_execution_id`;
+- holds modern slot 1 with `current_execution_id="other-worker-exec"`;
+- writes shared `worker/state.json` active with `other-worker-exec`, `slot=1`;
+- asserts `worker_current_execution_id is None`;
+- asserts `active_workers` payload `{0: None, 1: "other-worker-exec"}`;
+- asserts slot 0's formatted line is `job=-` and contains no
+  `other-worker-exec`;
+- asserts the CLI slot 0 line is `job=-` while slot 1 is
+  `job=other-worker-exec`.
+
+Mutation proof: removing the exclusive-lock gate makes
+`worker_current_execution_id == "other-worker-exec"` and fails this test.
+`test_legacy_lock_worker_state_execution_is_visible` and
+`test_compat_selection_is_deterministic_when_rank_and_timestamp_tie` remain green
+unchanged.
+
+### Verification gate — PASS
+
+Isolated `HOME`/`XDG_*`/`TMPDIR`; dev venv
+`/tmp/opencode/perf-fast-status/venv` (pytest 9.2.0):
+
+| Check | Result |
+|-------|--------|
+| Full suite `pytest -q` | **413 passed, 12 skipped** (412 prior + 1 new regression) |
+| Targeted `tests/test_status_fast.py tests/test_cli_batch_queue.py` | **34 passed** |
+| `ruff check --config pyproject.toml src tests` | **All checks passed** |
+| `python -m compileall -q src tests` | exit 0 |
+| `git diff --check` | exit 0 |
+| `uv build --offline` | wheel + sdist **0.10.0** |
+| Default status, production queue, 5 runs | 0.68 / 0.73 / 0.67 / 0.66 / 0.68 s; median **0.68 s**, worst 0.73 s |
+| Default status compatibility write (production queue) | none; `batch_status.json` absent |
+| Instrumented default status (production queue, 11,589 records) | 6 state scandirs; **0** execution-content reads; **0** transcript probes |
+| Instrumented `--validate --write-compat` | 6 state scandirs; 11,589 unique execution reads; 9,517 unique probes; **0** duplicates; 11,135 compat entries |
+
+### Isolated pipx upgrade — PASS
+
+The established procedure was rerun with the corrected wheel:
+
+| Step | Command | Observed output | Exit |
+|------|---------|-----------------|------|
+| Build 0.9.0 | `uv build --offline --out-dir /tmp/opencode/task045-build/dist /tmp/opencode/task045-build/base` | `local_transcribe-0.9.0-py3-none-any.whl` + sdist | 0 |
+| Build 0.10.0 | `uv build --offline --out-dir /tmp/opencode/task045-build/dist .` | `local_transcribe-0.10.0-py3-none-any.whl` + sdist | 0 |
+| Install 0.9.0 | `pipx install --python /usr/bin/python3.14 /tmp/opencode/task045-build/dist/local_transcribe-0.9.0-py3-none-any.whl` | `installed package local-transcribe 0.9.0` | 0 |
+| Verify 0.9.0 | `lt version`; `pipx runpip local-transcribe show local-transcribe`; `importlib.metadata.version(...)` | `0.9.0` | 0 |
+| Upgrade | `pipx install --force --python /usr/bin/python3.14 /tmp/opencode/task045-build/dist/local_transcribe-0.10.0-py3-none-any.whl` | `Installing to existing venv 'local-transcribe'`; `installed package local-transcribe 0.10.0` | 0 |
+| Verify 0.10.0 | `lt version`; `pipx runpip local-transcribe show local-transcribe`; `importlib.metadata.version(...)` | `0.10.0` | 0 |
+| Status smoke | default `lt status`; `--validate --write-compat`; `--help` | exit 0; default wrote no compat; combined wrote it | 0 |
+
+Environment paths were the established isolated ones under
+`/tmp/opencode/task045-verify/pipx-upgrade/` (separate `PIPX_HOME`,
+`PIPX_BIN_DIR`, `HOME`, XDG dirs, and `TMPDIR`). Production pipx remains
+`local-transcribe 0.8.1` and was not modified.
+
+### Files changed (this correction)
+
+| File | Change |
+|------|--------|
+| `src/local_transcribe/services/queue_reporting.py` | legacy-exclusive-only shared diagnostic fallback; modern slots keep lock metadata authority |
+| `tests/test_status_fast.py` | two-slot attribution regression |
+| `.crules/tasks/wip/045-fast-queue-status.md` | final correction evidence (moved to `review/` after the gate) |
+| `docs/QUEUE_DESIGN_DECISIONS.md` | Decision Journal §27 |
+| `HANDOFF.md` | this section |
+
+No production queue record, compatibility file, worker, NFS mount, transcript,
+or production pipx installation was modified.
+
+### Blockers and next action
+
+No blocker. The attribution correction and full gate pass. Task 045 is moved to
+`review/`. Correction code commit:
+`9d71c1b4d23e5706f03767a22fea553f2c30c16f`; the final documentation commit
+contains this section. Next action is coordinator review only — do not merge,
+deploy, tag, release, restart workers, or change production pipx.
