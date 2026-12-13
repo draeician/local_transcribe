@@ -2577,3 +2577,154 @@ Verification on the correction tree (isolated `HOME`/`XDG_*`/`TMPDIR`, Python
 No production deployment, worker restart, merge, tag, or release was performed.
 The review-correction documentation commit follows this code commit and contains
 the final branch head.
+
+## Task 045 correction — outstanding coordinator items (PERF-FAST-STATUS), 2026-12-13, OpenCode
+
+### State at start
+
+- Branch `perf/fast-queue-status`; fetched `origin` and verified local `HEAD` ==
+  `origin/perf/fast-queue-status` == `ec72367091ed8a50b32b8844c02b5cb47e6eba4e`.
+- Task record moved `.crules/tasks/review/045-fast-queue-status.md` →
+  `.crules/tasks/wip/045-fast-queue-status.md`, status `wip`.
+- Local-only `.local-transcribe-wip` recreated (ignored; never tracked).
+- All previous corrections (`1c8b171`, `ffc8888`, `ec72367`) preserved.
+- No merge, deploy, tag, release, worker restart, or production pipx change.
+
+### REQUIRED-1 — PASS (deterministic compatibility selection)
+
+`src/local_transcribe/services/queue_reporting.py`:
+
+- Added `_STATE_PRECEDENCE` and `_compat_selection_key()` returning the total
+  order `(rank, updated_at, STATE_DIRS precedence, execution filename)`.
+- `_build_compat_statuses()` selects the maximum key instead of the
+  order-dependent `rank == previous[0] and execution.updated_at >= …` test.
+  This reproduces the original sorted traversal (`STATE_DIRS` order over
+  `sorted(glob("*.json"))` with `>=` replacement) while never sorting a
+  directory during the scan.
+
+Regression:
+`tests/test_status_fast.py::test_compat_selection_is_deterministic_when_rank_and_timestamp_tie`
+supplies equal-rank, equal-timestamp records and runs the builder with forward
+and reversed per-state enumeration orders:
+
+- cross-state tie: `failed` vs `cancelled` (both rank 3) selects `cancelled`
+  (`attempts=3`, error `cancelled`);
+- same-state tie: lexicographically greater filename selects `failed-y`
+  (`attempts=5`, error `failed-y`);
+- both enumeration orders return identical selected executions/results.
+
+Mutation proof: restoring only the old `updated_at >=` comparison fails the new
+test under reversed order (`tie00000002` attempts 5 vs 4); the corrected code
+passes. No file was sorted and no unrelated traversal changed.
+
+### REQUIRED-2 — PASS (legacy worker execution visibility)
+
+`src/local_transcribe/services/queue_reporting.py`:
+
+- `_diagnostic_execution_id()` reads only `worker_state.json` (never a
+  `processing/*.json` execution record).
+- `_with_fallback_execution()` replaces the first active worker with a missing
+  `current_execution_id`, using `dataclasses.replace()` on the frozen report.
+- `summarize_queue()` now uses the fallback whenever an active report lacks the
+  id (not only when `legacy_lock == "exclusive"`). `format_worker_lines()` and
+  `_active_worker_payload()` are therefore built from the enriched report, so
+  the formatted lines, `active_workers`, and CLI output all show the fallback
+  execution id.
+
+Regressions in `tests/test_status_fast.py`:
+
+- `test_legacy_lock_worker_state_execution_is_visible` holds a **real**
+  exclusive `worker/worker.lock` in a child process and writes an active
+  `worker_state.json` with `legacy-exec-7`. Asserts
+  `worker_current_execution_id == "legacy-exec-7"`,
+  `job=legacy-exec-7` in `worker_lines`,
+  `active_workers[0]["current_execution_id"] == "legacy-exec-7"`, and the CLI
+  output contains `legacy-exec-7`.
+- `test_modern_slot_metadata_execution_is_visible` holds a real slot lock with
+  `slot-exec-9` and asserts the same four surfaces.
+
+Mutation proof: restoring the old exclusive-only fallback leaves the legacy
+line as `job=-` and fails `test_legacy_lock_worker_state_execution_is_visible`.
+The modern slot test remains green, confirming it covers the metadata path.
+
+### REQUIRED-3 — PASS (actual isolated pipx package upgrade)
+
+No `lt update --dry-run` was used as upgrade evidence. Baseline `0.9.0` was
+built from `main` (`ceb869c`), the corrected `0.10.0` from this branch, and
+both were installed into an isolated `PIPX_HOME`/`PIPX_BIN_DIR` under
+`/tmp/opencode`. Production pipx was not modified and still reports
+`local-transcribe 0.8.1`.
+
+Exact commands, outputs, and exit codes:
+
+| # | Command | Observed output | Exit |
+|---|---------|-----------------|------|
+| 1 | `uv build --offline --out-dir /tmp/opencode/task045-build/dist /tmp/opencode/task045-build/base` | `Successfully built local_transcribe-0.9.0.tar.gz` and `…-0.9.0-py3-none-any.whl` | 0 |
+| 2 | `uv build --offline --out-dir /tmp/opencode/task045-build/dist .` | `Successfully built local_transcribe-0.10.0.tar.gz` and `…-0.10.0-py3-none-any.whl` | 0 |
+| 3 | `pipx install --python /usr/bin/python3.14 <0.9.0 wheel>` | `installed package local-transcribe 0.9.0, installed using Python 3.14.4` | 0 |
+| 4 | `lt version` / `lt --version` | `local-transcribe version 0.9.0` | 0 / 0 |
+| 5 | `pipx runpip local-transcribe show local-transcribe` | `Name: local-transcribe`; `Version: 0.9.0` | 0 |
+| 6 | `<venv-python> -c 'importlib.metadata.version("local-transcribe")'` | `0.9.0` | 0 |
+| 7 | `pipx install --force --python /usr/bin/python3.14 <0.10.0 wheel>` | `Installing to existing venv 'local-transcribe'`; `installed package local-transcribe 0.10.0` | 0 |
+| 8 | `lt version` / `lt --version` | `local-transcribe version 0.10.0` | 0 / 0 |
+| 9 | `pipx runpip local-transcribe show local-transcribe` | `Version: 0.10.0` | 0 |
+| 10 | `<venv-python> -c 'importlib.metadata.version("local-transcribe")'` | `0.10.0` | 0 |
+| 11 | `lt status --queue-dir <queue> --output-dir <out>` | `pending 1`; no `batch_status.json`; `Worker NLM lock: available` | 0 |
+| 12 | `lt status … --validate --write-compat` | non-empty `batch_status.json` written; `Transcript check: expected file metadata only` | 0 |
+| 13 | `lt status --help` | help rendered | 0 |
+
+Notes: `pipx install --force` was used because `pipx upgrade` only compares
+index-sourced versions; it upgraded the **existing** isolated venv
+(`.../pipx/venvs/local-transcribe`, same path before and after). The smoke queue
+contained one URL enqueued through the installed 0.10.0 package. The upgraded
+executable's default status wrote no compatibility file; combined mode wrote it.
+
+### Final verification gate
+
+Isolated `HOME`/`XDG_*`/`TMPDIR`; dev venv `/tmp/opencode/perf-fast-status/venv`
+(pytest 9.2.0):
+
+| Check | Result |
+|-------|--------|
+| Full suite `pytest -q` | **412 passed, 12 skipped** (409 prior + 3 new regressions) |
+| Targeted `tests/test_status_fast.py tests/test_cli_batch_queue.py` | **33 passed** |
+| `ruff check --config pyproject.toml src tests` | **All checks passed** |
+| `python -m compileall -q src tests` | exit 0 |
+| `git diff --check` | exit 0 |
+| `uv build --offline` | wheel + sdist **0.10.0** |
+| Default status, production queue, 5 runs | 0.75 / 0.64 / 0.71 / 0.66 / 0.65 s; median **0.66 s**, worst 0.75 s |
+| Default status compatibility write (production queue) | none; `batch_status.json` absent |
+| Instrumented default status (production queue, 11,589 records) | 6 state scandirs; **0** execution-content reads; **0** transcript probes |
+| Instrumented `--validate --write-compat` (production queue) | 6 state scandirs; 11,589 reads (11,589 unique); 9,517 probe calls (9,517 unique); **0** duplicate reads/probes; 11,135 compat entries |
+
+Reconfirmed: default status is under two seconds; exactly six queue state
+directory enumerations; zero execution-content reads, zero transcript lookups,
+and zero default compatibility writes in normal status; combined mode does not
+duplicate traversal, parsing, or transcript lookups.
+
+### Files changed (this correction)
+
+| File | Change |
+|------|--------|
+| `src/local_transcribe/services/queue_reporting.py` | deterministic compat key; diagnostic worker-state fallback reflected into active worker lines/payload |
+| `tests/test_status_fast.py` | 3 regressions (compat tie enumeration, legacy lock-backed worker, modern slot metadata); helper extended for attempts/error |
+| `.crules/tasks/wip/045-fast-queue-status.md` | moved back to `wip/`, then `review/`; REQUIRED-1/2/3 evidence and final gate |
+| `docs/QUEUE_DESIGN_DECISIONS.md` | Decision Journal §26 |
+| `HANDOFF.md` | this section |
+
+No production queue record, compatibility file, worker, NFS mount, transcript,
+or production pipx installation was modified.
+
+### Decision Journal
+
+Appended §26 to `docs/QUEUE_DESIGN_DECISIONS.md`: deterministic compatibility
+selection by total key; visible diagnostic worker fallback without reopening
+processing records; real isolated pipx 0.9.0 → 0.10.0 upgrade as the required
+release/upgrade evidence.
+
+### Blockers and next action
+
+No blocker. REQUIRED-1, REQUIRED-2, REQUIRED-3, and the full gate pass. Task 045
+is moved to `review/`. Correction code commit: `713e821cf8499ae01d3969497fb60f35ee2087af`; documentation
+commit follows. Next action is coordinator review only — do not merge, deploy,
+tag, release, restart workers, or change production pipx.

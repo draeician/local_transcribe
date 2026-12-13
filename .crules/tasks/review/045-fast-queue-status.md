@@ -244,6 +244,109 @@ None for review. Production deployment/upgrade is not authorized. The observed
 single completed execution with a missing transcript (if still present) remains
 a separate investigation and was not repaired.
 
+## Coordinator corrections — 2026-12-13
+
+Remote HEAD at the start of this correction session:
+`ec72367091ed8a50b32b8844c02b5cb47e6eba4e`. The task record was moved back to
+`wip/`, status set to `wip`, and the local-only `.local-transcribe-wip` marker
+recreated. All prior corrections are preserved.
+
+### REQUIRED-1 — PASS (deterministic compatibility selection)
+
+`_build_compat_statuses()` no longer performs an order-dependent
+`updated_at >=` replacement. `_compat_selection_key()` defines the total order
+
+```text
+(rank, updated_at, STATE_DIRS precedence, execution filename)
+```
+
+and the maximum key wins. This reproduces the original semantics exactly:
+states iterate in `STATE_DIRS` order over `sorted(glob("*.json"))`, and an equal
+rank/timestamp tie selected the later state and then the lexicographically
+greater filename. No directory is sorted; only the candidate key is compared.
+
+Regression:
+`tests/test_status_fast.py::test_compat_selection_is_deterministic_when_rank_and_timestamp_tie`
+writes equal-rank, equal-timestamp records and runs the builder with forward
+and reversed per-state enumeration. Both passes must select the same execution
+and compatibility result. Cross-state tie (`failed` vs `cancelled`, both rank 3)
+selects `cancelled` (`attempts=3`, error `cancelled`); same-state tie selects
+`failed-y` (`attempts=5`). Mutation proof: restoring the old `updated_at >=`
+comparison fails the test (`attempts` 5 vs 4 under reversed order).
+
+### REQUIRED-2 — PASS (legacy worker execution visibility)
+
+`summarize_queue()` now reads diagnostic `worker_state.json` whenever an active
+report lacks `current_execution_id` (the old fallback ran only for the
+legacy-exclusive branch). `_with_fallback_execution()` injects the resolved id
+into the active worker, so `format_worker_lines()`, `_active_worker_payload()`,
+and therefore the CLI `worker_lines` and `active_workers` all expose it. No
+`processing/*.json` record is opened.
+
+Regressions:
+
+* `test_legacy_lock_worker_state_execution_is_visible` holds a **real**
+  exclusive `worker.lock` in a child process and writes an active
+  `worker_state.json` with `legacy-exec-7`; asserts `worker_current_execution_id`,
+  `job=legacy-exec-7` in the formatted lines,
+  `active_workers[0]["current_execution_id"]`, and CLI output.
+* `test_modern_slot_metadata_execution_is_visible` holds a real slot lock with
+  `slot-exec-9` and asserts the same summary and CLI surfaces.
+
+Mutation proof: restoring the exclusive-only fallback leaves the legacy line as
+`job=-` and fails the legacy regression.
+
+### REQUIRED-3 — PASS (actual isolated pipx package upgrade)
+
+No `lt update --dry-run` probe was used. Baseline `0.9.0` was built from
+`main` (`ceb869c`), and the corrected `0.10.0` from this branch. Both wheels
+were installed into an isolated `PIPX_HOME`/`PIPX_BIN_DIR` under
+`/tmp/opencode`; production pipx was never modified (it still reports
+`local-transcribe 0.8.1`).
+
+Exact commands and results (all exit 0 unless stated):
+
+| Step | Command | Result |
+|------|---------|--------|
+| Build 0.9.0 | `uv build --offline --out-dir /tmp/opencode/task045-build/dist /tmp/opencode/task045-build/base` | `local_transcribe-0.9.0-py3-none-any.whl` |
+| Build 0.10.0 | `uv build --offline --out-dir /tmp/opencode/task045-build/dist .` | `local_transcribe-0.10.0-py3-none-any.whl` |
+| Install baseline | `pipx install --python /usr/bin/python3.14 <0.9.0 wheel>` | `installed package local-transcribe 0.9.0` |
+| CLI check | `lt version` / `lt --version` | `local-transcribe version 0.9.0` |
+| Metadata check | `pipx runpip local-transcribe show local-transcribe` | `Version: 0.9.0` |
+| Metadata check | `python -c "importlib.metadata.version(...)"` | `0.9.0` |
+| Upgrade | `pipx install --force --python /usr/bin/python3.14 <0.10.0 wheel>` | `Installing to existing venv 'local-transcribe'`; `installed package local-transcribe 0.10.0` |
+| CLI check | `lt version` / `lt --version` | `local-transcribe version 0.10.0` |
+| Metadata check | `pipx runpip local-transcribe show local-transcribe` | `Version: 0.10.0` |
+| Metadata check | `python -c "importlib.metadata.version(...)"` | `0.10.0` |
+
+`pipx install --force` is the pipx-supported upgrade path for a local wheel:
+`pipx upgrade` only compares index-sourced versions. The existing venv path was
+the same before and after (`.../pipx/venvs/local-transcribe`).
+
+Status smoke tests through the upgraded `0.10.0` executable (isolated queue):
+
+| Check | Result |
+|-------|--------|
+| initialize queue + enqueue one URL via installed package | exit 0; execution id printed |
+| `lt status --queue-dir <queue> --output-dir <out>` | exit 0; `pending 1`; no `batch_status.json` written |
+| `lt status ... --validate --write-compat` | exit 0; non-empty `batch_status.json` created |
+| `lt status --help` | exit 0 |
+
+### Final verification gate — PASS
+
+| Check | Result |
+|-------|--------|
+| Full suite `pytest -q` (isolated HOME/XDG/TMPDIR, pytest 9.2.0) | **412 passed, 12 skipped** |
+| Targeted status/queue tests | **33 passed** |
+| `ruff check --config pyproject.toml src tests` | **All checks passed** |
+| `python -m compileall -q src tests` | exit 0 |
+| `git diff --check` | exit 0 |
+| `uv build --offline` | wheel + sdist **0.10.0** |
+| Default `lt status`, production queue, 5 runs | 0.75 / 0.64 / 0.71 / 0.66 / 0.65 s; median 0.66 s |
+| Default compatibility write on production queue | none (`batch_status.json` absent) |
+| Instrumented default status, production queue | 6 state scandirs, 0 execution reads, 0 transcript probes |
+| Instrumented `--validate --write-compat`, production queue | 6 state scandirs; 11,589 execution reads (all unique); 9,517 transcript probes (all unique); 0 duplicate reads/probes |
+
 ## Next action
 
 Coordinator review of `perf/fast-queue-status`. Do not merge, tag, publish,
