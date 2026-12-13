@@ -960,3 +960,77 @@ def test_modern_slot_metadata_execution_is_visible(
         assert "slot-exec-9" in plain(result.output)
     finally:
         held.release()
+
+
+def test_modern_slots_do_not_reuse_shared_diagnostic_execution(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    plain,  # type: ignore[no-untyped-def]
+) -> None:
+    """Shared worker/state.json must never fill another slot's missing id."""
+    config_dir = tmp_path / "xdg" / "local-transcribe"
+    config_dir.mkdir(parents=True)
+    (config_dir / "config.yaml").write_text(
+        "queue:\n  max_workers: 2\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+
+    q = _queue(tmp_path)
+    slot0 = try_acquire_slot(
+        q,
+        0,
+        extra={"hostname": "worker-a", "pid": 1111},
+    )
+    slot1 = try_acquire_slot(
+        q,
+        1,
+        extra={
+            "hostname": "worker-b",
+            "pid": 2222,
+            "current_execution_id": "other-worker-exec",
+        },
+    )
+    assert slot0 is not None and slot1 is not None
+    try:
+        # The shared diagnostic file describes worker 1, not worker 0.
+        write_worker_state(
+            q,
+            WorkerState(
+                worker_id="worker-b",
+                hostname="worker-b",
+                pid=2222,
+                queue_uuid="two-worker-queue",
+                started_at="2026-11-01T10:00:00+00:00",
+                heartbeat_at="2026-11-01T10:00:00+00:00",
+                current_execution_id="other-worker-exec",
+                active=True,
+                slot=1,
+            ),
+        )
+
+        summary = summarize_queue(q)
+        assert summary.max_workers == 2
+        assert summary.worker_current_execution_id is None
+        by_slot = {
+            worker["slot"]: worker["current_execution_id"]
+            for worker in summary.active_workers
+        }
+        assert by_slot == {0: None, 1: "other-worker-exec"}
+
+        slot0_line = next(
+            line for line in summary.worker_lines if "slot 0 " in line
+        )
+        assert "job=-" in slot0_line
+        assert "other-worker-exec" not in slot0_line
+
+        result = _status(tmp_path, q)
+        assert result.exit_code == 0, result.output
+        text = plain(result.output)
+        slot0_cli = next(line for line in text.splitlines() if "slot 0 " in line)
+        assert "job=-" in slot0_cli
+        assert "other-worker-exec" not in slot0_cli
+        slot1_cli = next(line for line in text.splitlines() if "slot 1 " in line)
+        assert "job=other-worker-exec" in slot1_cli
+    finally:
+        slot0.release()
+        slot1.release()

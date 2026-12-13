@@ -301,7 +301,13 @@ def _probe_worker_lock(legacy_lock: str) -> str:
 
 
 def _diagnostic_execution_id(queue_dir: Path) -> str | None:
-    """Current job from diagnostic worker state; never opens a queue record."""
+    """Current job from diagnostic worker state; never opens a queue record.
+
+    Only safe for the pre-0.9 exclusive worker, which is the sole writer of the
+    shared diagnostic state while it holds ``worker.lock``. Modern slots must
+    treat their own lock metadata as authoritative: ``worker/state.json`` may
+    describe a different worker.
+    """
     with contextlib.suppress(Exception):
         state = read_worker_state(queue_dir)
         if state is not None and state.active:
@@ -534,9 +540,11 @@ def summarize_queue(
     current_id: str | None = None
     if report.active:
         current_id = report.active[0].current_execution_id
-        if current_id is None:
-            # Lock/slot metadata omitted the job. The diagnostic worker state
-            # is the only fallback that does not reopen a processing record.
+        if current_id is None and report.legacy_lock == "exclusive":
+            # Only the pre-0.9 exclusive lock guarantees that the shared
+            # diagnostic state belongs to this single worker. Modern slots
+            # keep their own lock metadata as authority; shared state may
+            # belong to another worker, so an absent id stays unknown.
             fallback_id = _diagnostic_execution_id(queue_dir)
             if fallback_id is not None:
                 current_id = fallback_id
