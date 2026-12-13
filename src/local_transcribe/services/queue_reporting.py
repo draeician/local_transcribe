@@ -17,7 +17,7 @@ import json
 import os
 import stat as stat_module
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
@@ -49,6 +49,14 @@ _COMPAT_RANK = {
     "cancelled": 3,
     "completed": 4,
 }
+
+# ``scandir()`` enumeration order is not defined. The historical compatibility
+# builder iterated each state in ``STATE_DIRS`` order over a *sorted* filename
+# list and replaced the selection on an equal rank with ``updated_at >=``. To
+# reproduce that exact winner without sorting the directory, break a fully
+# equal (rank, timestamp) tie in favour of the later state and the
+# lexicographically greater filename.
+_STATE_PRECEDENCE = {name: index for index, name in enumerate(STATE_DIRS)}
 
 
 @dataclass(frozen=True)
@@ -292,6 +300,36 @@ def _probe_worker_lock(legacy_lock: str) -> str:
     return "unavailable"
 
 
+def _diagnostic_execution_id(queue_dir: Path) -> str | None:
+    """Current job from diagnostic worker state; never opens a queue record."""
+    with contextlib.suppress(Exception):
+        state = read_worker_state(queue_dir)
+        if state is not None and state.active:
+            return state.current_execution_id
+    return None
+
+
+def _with_fallback_execution(
+    report: WorkerInspection, execution_id: str
+) -> WorkerInspection:
+    """Return ``report`` with the fallback id visible in its active workers.
+
+    Slot or legacy lock metadata can be missing ``current_execution_id`` while
+    the diagnostic worker state still knows it. Filling the first such worker
+    keeps ``format_worker_lines()`` and the active-worker payload consistent
+    with the reported current execution instead of hiding it.
+    """
+    updated = list(report.active)
+    index = next(
+        (i for i, worker in enumerate(updated) if worker.current_execution_id is None),
+        None,
+    )
+    if index is None:
+        return report
+    updated[index] = replace(updated[index], current_execution_id=execution_id)
+    return replace(report, active=tuple(updated))
+
+
 def _active_worker_payload(report: WorkerInspection) -> list[dict[str, object]]:
     return [
         {
@@ -360,6 +398,27 @@ def _compat_error_for_probe(probe: TranscriptProbe) -> str:
     return "completed execution transcript file is missing"
 
 
+def _compat_selection_key(
+    state: str,
+    execution: Execution,
+    path: Path,
+) -> tuple[int, str, int, str]:
+    """Total order matching the historical sorted traversal's winner.
+
+    Rank is primary. Among equal ranks the newest ``updated_at`` wins, exactly
+    as before. Because ``scandir()`` order is arbitrary, a remaining tie is
+    resolved deterministically by state precedence and then by the execution
+    filename — the same order produced by iterating ``STATE_DIRS`` over
+    ``sorted(directory.glob("*.json"))`` with ``updated_at >=`` replacement.
+    """
+    return (
+        _COMPAT_RANK.get(state, 0),
+        execution.updated_at,
+        _STATE_PRECEDENCE.get(state, -1),
+        path.name,
+    )
+
+
 def _build_compat_statuses(
     scan: QueueDirectoryScan,
     executions: _ExecutionCache,
@@ -367,7 +426,7 @@ def _build_compat_statuses(
     *,
     transcripts_root: Path,
 ) -> dict[str, TranscriptStatus]:
-    best: dict[str, tuple[int, str, Execution]] = {}
+    best: dict[str, tuple[tuple[int, str, int, str], str, Execution]] = {}
     for state in STATE_DIRS:
         for path in scan.paths[state]:
             load = executions.get(path)
@@ -375,15 +434,13 @@ def _build_compat_statuses(
                 continue
             execution = load.execution
             vid = _video_id_from_execution(execution)
-            rank = _COMPAT_RANK.get(state, 0)
+            key = _compat_selection_key(state, execution, path)
             previous = best.get(vid)
-            if previous is None or rank > previous[0] or (
-                rank == previous[0] and execution.updated_at >= previous[2].updated_at
-            ):
-                best[vid] = (rank, state, execution)
+            if previous is None or key > previous[0]:
+                best[vid] = (key, state, execution)
 
     by_video: dict[str, TranscriptStatus] = {}
-    for vid, (_rank, state, execution) in best.items():
+    for vid, (_key, state, execution) in best.items():
         compat_status = _compat_status_for_execution(execution, state)
         error: str | None
         if compat_status == "completed":
@@ -477,11 +534,13 @@ def summarize_queue(
     current_id: str | None = None
     if report.active:
         current_id = report.active[0].current_execution_id
-        if current_id is None and report.legacy_lock == "exclusive":
-            with contextlib.suppress(Exception):
-                state = read_worker_state(queue_dir)
-                if state is not None and state.active:
-                    current_id = state.current_execution_id
+        if current_id is None:
+            # Lock/slot metadata omitted the job. The diagnostic worker state
+            # is the only fallback that does not reopen a processing record.
+            fallback_id = _diagnostic_execution_id(queue_dir)
+            if fallback_id is not None:
+                current_id = fallback_id
+                report = _with_fallback_execution(report, fallback_id)
     elif report.legacy_lock not in {"exclusive", "shared"}:
         with contextlib.suppress(Exception):
             state = read_worker_state(queue_dir)

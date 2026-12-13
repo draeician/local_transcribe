@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import multiprocessing as mp
 import os
+import time
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -14,13 +16,22 @@ import pytest
 from typer.testing import CliRunner
 
 from local_transcribe.cli import app
-from local_transcribe.services.queue_models import Execution
+from local_transcribe.services.queue_models import (
+    STATE_DIRS,
+    Execution,
+    ExecutionError,
+)
 from local_transcribe.services.queue_paths import initialize_queue_layout
 from local_transcribe.services.queue_reporting import (
+    QueueDirectoryScan,
+    _build_compat_statuses,
+    _ExecutionCache,
+    _TranscriptProbeCache,
     build_compat_batch_status,
     summarize_queue,
 )
 from local_transcribe.services.worker_slots import try_acquire_slot
+from local_transcribe.services.worker_state import WorkerState, write_worker_state
 
 runner = CliRunner()
 
@@ -42,6 +53,8 @@ def _write_execution(
     generation: int = 1,
     updated_at: str = "2026-11-01T10:00:00+00:00",
     output_path: str | None = None,
+    attempts: int = 0,
+    error_message: str | None = None,
 ) -> Path:
     execution = Execution(
         execution_id=execution_id,
@@ -54,6 +67,12 @@ def _write_execution(
         updated_at=updated_at,
         available_at=updated_at,
         output_path=output_path,
+        attempts=attempts,
+        error=(
+            ExecutionError(category="internal_error", message=error_message)
+            if error_message is not None
+            else None
+        ),
     )
     path = queue / status / f"{execution_id}.json"
     path.write_text(json.dumps(execution.to_dict()), encoding="utf-8")
@@ -746,3 +765,198 @@ def test_default_status_does_not_modify_queue_records(
     assert after == before
     assert not [path for path in ops.write_paths if _under(path, q)]
     assert not [path for path in ops.removed_paths if _under(path, q)]
+
+
+def _compat_for_enumeration(
+    queue: Path,
+    paths_by_state: dict[str, list[Path]],
+    transcripts_root: Path,
+) -> dict[str, object]:
+    scan = QueueDirectoryScan(
+        counts={name: len(paths_by_state.get(name, [])) for name in STATE_DIRS},
+        paths={name: list(paths_by_state.get(name, [])) for name in STATE_DIRS},
+        errors={},
+        total=sum(len(paths) for paths in paths_by_state.values()),
+    )
+    statuses = _build_compat_statuses(
+        scan,
+        _ExecutionCache(),
+        _TranscriptProbeCache(),
+        transcripts_root=transcripts_root,
+    )
+    return {vid: dict(status.__dict__) for vid, status in statuses.items()}
+
+
+def test_compat_selection_is_deterministic_when_rank_and_timestamp_tie(
+    tmp_path: Path,
+) -> None:
+    """Reversed scandir orders must select the same execution and result."""
+    q = _queue(tmp_path)
+    same_time = "2026-11-05T10:00:00+00:00"
+    first = "youtube:tie00000001"
+    second = "youtube:tie00000002"
+
+    # Equal rank across states (failed and cancelled both rank 3) and equal
+    # timestamps: the later state in STATE_DIRS must win, as before.
+    _write_execution(
+        q,
+        execution_id="failed-a",
+        status="failed",
+        source_key=first,
+        updated_at=same_time,
+        attempts=1,
+        error_message="failed-a",
+    )
+    _write_execution(
+        q,
+        execution_id="failed-z",
+        status="failed",
+        source_key=first,
+        updated_at=same_time,
+        attempts=2,
+        error_message="failed-z",
+    )
+    _write_execution(
+        q,
+        execution_id="cancelled-a",
+        status="cancelled",
+        source_key=first,
+        updated_at=same_time,
+        attempts=3,
+    )
+    # Equal rank within one state and equal timestamps: the lexicographically
+    # greater execution filename must win, matching sorted traversal.
+    _write_execution(
+        q,
+        execution_id="failed-b",
+        status="failed",
+        source_key=second,
+        updated_at=same_time,
+        attempts=4,
+        error_message="failed-b",
+    )
+    _write_execution(
+        q,
+        execution_id="failed-y",
+        status="failed",
+        source_key=second,
+        updated_at=same_time,
+        attempts=5,
+        error_message="failed-y",
+    )
+
+    forward = {name: sorted((q / name).glob("*.json")) for name in STATE_DIRS}
+    backward = {name: list(reversed(paths)) for name, paths in forward.items()}
+
+    first_pass = _compat_for_enumeration(q, forward, tmp_path / "transcripts")
+    second_pass = _compat_for_enumeration(q, backward, tmp_path / "transcripts")
+
+    assert first_pass == second_pass
+    assert first_pass["tie00000001"]["status"] == "failed"
+    assert first_pass["tie00000001"]["attempts"] == 3
+    assert first_pass["tie00000001"]["error_message"] == "cancelled"
+    assert first_pass["tie00000002"]["attempts"] == 5
+    assert first_pass["tie00000002"]["error_message"] == "failed-y"
+
+
+def _hold_legacy_exclusive_lock(queue_dir: str, ready: str, stop: str) -> None:
+    from local_transcribe.services.worker_lock import WorkerLock, worker_lock_path
+
+    lock = WorkerLock.acquire(worker_lock_path(Path(queue_dir)))
+    Path(ready).write_text("ready", encoding="utf-8")
+    try:
+        deadline = time.time() + 30
+        while time.time() < deadline and not Path(stop).exists():
+            time.sleep(0.02)
+    finally:
+        lock.release()
+
+
+def test_legacy_lock_worker_state_execution_is_visible(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    plain,  # type: ignore[no-untyped-def]
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    q = _queue(tmp_path)
+    write_worker_state(
+        q,
+        WorkerState(
+            worker_id="legacy-worker",
+            hostname="legacy-host",
+            pid=9999,
+            queue_uuid="legacy-queue",
+            started_at="2026-11-01T10:00:00+00:00",
+            heartbeat_at="2026-11-01T10:00:00+00:00",
+            current_execution_id="legacy-exec-7",
+            active=True,
+        ),
+    )
+    ready = tmp_path / "legacy-ready"
+    stop = tmp_path / "legacy-stop"
+    process = mp.Process(
+        target=_hold_legacy_exclusive_lock,
+        args=(str(q), str(ready), str(stop)),
+        daemon=True,
+    )
+    process.start()
+    try:
+        deadline = time.time() + 10
+        while time.time() < deadline and not ready.exists():
+            time.sleep(0.02)
+        assert ready.exists(), "legacy lock holder did not start"
+        assert summarize_queue(q).legacy_lock == "exclusive"
+
+        summary = summarize_queue(q)
+        assert summary.worker_state_active
+        assert summary.worker_current_execution_id == "legacy-exec-7"
+        assert any(
+            "job=legacy-exec-7" in line for line in summary.worker_lines
+        ), summary.worker_lines
+        assert summary.active_workers
+        assert (
+            summary.active_workers[0]["current_execution_id"] == "legacy-exec-7"
+        )
+
+        result = _status(tmp_path, q)
+        assert result.exit_code == 0, result.output
+        assert "legacy-exec-7" in plain(result.output)
+    finally:
+        stop.write_text("stop", encoding="utf-8")
+        process.join(timeout=10)
+        if process.is_alive():
+            process.terminate()
+            process.join(timeout=5)
+
+
+def test_modern_slot_metadata_execution_is_visible(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    plain,  # type: ignore[no-untyped-def]
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    q = _queue(tmp_path)
+    held = try_acquire_slot(
+        q,
+        0,
+        extra={
+            "hostname": "slot-host",
+            "pid": 5555,
+            "current_execution_id": "slot-exec-9",
+        },
+    )
+    assert held is not None
+    try:
+        summary = summarize_queue(q)
+        assert summary.worker_current_execution_id == "slot-exec-9"
+        assert any(
+            "job=slot-exec-9" in line for line in summary.worker_lines
+        ), summary.worker_lines
+        assert summary.active_workers
+        assert summary.active_workers[0]["current_execution_id"] == "slot-exec-9"
+
+        result = _status(tmp_path, q)
+        assert result.exit_code == 0, result.output
+        assert "slot-exec-9" in plain(result.output)
+    finally:
+        held.release()
