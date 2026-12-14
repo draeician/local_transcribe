@@ -2849,3 +2849,57 @@ No blocker. The attribution correction and full gate pass. Task 045 is moved to
 `9d71c1b4d23e5706f03767a22fea553f2c30c16f`; the final documentation commit
 contains this section. Next action is coordinator review only — do not merge,
 deploy, tag, release, restart workers, or change production pipx.
+
+## Task 045 approval, closure, and merge (PERF-FAST-STATUS), 2026-12-13, OpenCode
+
+### Coordinator approval
+
+**Decision: APPROVED.** Coordinator approved feature HEAD
+`a5e9e7a273410a0272ae9a3b965cd1866500585f`, expected `main`
+`ceb869c4c864026796b0d7b1d89378238223b51e`, version **0.10.0**. Scope is the
+approved non-squash `--no-ff` merge, task closure, remote verification, and
+cleanup. Production deployment/upgrade, tagging, publishing, worker restarts,
+and production queue changes are not authorized.
+
+### Preparation verification
+
+- Local WIP marker recreated (ignored via `.git/info/exclude`).
+- `origin` fetched: feature HEAD `a5e9e7a273410a0272ae9a3b965cd1866500585f`
+  matched approved HEAD; local `main` and `origin/main` both
+  `ceb869c4c864026796b0d7b1d89378238223b51e` matched expected main.
+- Working tree clean apart from the ignored WIP marker.
+- No implementation changes were introduced.
+
+### Final verification gate — PASS
+
+Run on the approved feature tree (isolated `HOME`/`XDG_*`/`TMPDIR`; dev venv
+`/tmp/opencode/perf-fast-status/venv`, pytest 9.2.0):
+
+| Check | Result |
+|-------|--------|
+| Full suite `pytest -q` | **413 passed, 12 skipped** |
+| Targeted `tests/test_status_fast.py tests/test_cli_batch_queue.py` | **34 passed** |
+| `ruff check --config pyproject.toml src tests` | **All checks passed** |
+| `python -m compileall -q src tests` | exit 0 |
+| `git diff --check` | exit 0 |
+| Secret scan (21 changed files; filename + content patterns) | **0 hits** |
+| Version consistency (`pyproject.toml`, `__init__.py`, `project_spec.md`, `CHANGELOG.md`, `WHATS_NEW.md`) | **0.10.0** |
+| `uv build --offline` (fresh `/tmp/opencode/task045-final-dist`) | wheel + sdist **0.10.0** |
+| Isolated pipx CLI smoke (fresh `/tmp/opencode/task045-final-gate`) | installed 0.10.0; `lt version`/`lt --version`/metadata **0.10.0**; default status wrote no compat; `--validate --write-compat` wrote it; `--help` exit 0 |
+| Default `lt status`, production queue, 5 runs | 0.65 / 0.64 / 0.66 / 0.64 / 0.64 s; median **0.64 s**; no compat write |
+
+Preserved established evidence: production default status under two seconds
+and zero execution-content reads; isolated 0.9.0 → 0.10.0 pipx upgrade verified
+in the prior corrections.
+
+### Task closure
+
+- Task record moved `.crules/tasks/review/045-fast-queue-status.md` →
+  `.crules/tasks/done/045-fast-queue-status.md`; internal status set to `done`.
+- Closure commit on `perf/fast-queue-status`:
+  `chore(task): close fast queue status task 045`.
+- Feature branch pushed and its remote HEAD verified before merging.
+- Normal non-squash `--no-ff` merge into `main`, preserving all nine reviewed
+  commits and the closure commit. Final merge/cleanup hashes are reported in the
+  session completion report; no tag, publish, deploy, production upgrade,
+  worker restart, or production queue record change was performed.

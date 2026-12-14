@@ -3,7 +3,7 @@
 | Field | Value |
 |-------|-------|
 | **Task ID** | `PERF-FAST-STATUS` |
-| **Status** | `review` |
+| **Status** | `done` |
 | **Branch** | `perf/fast-queue-status` |
 | **Base** | `origin/main` @ `ceb869c4c864026796b0d7b1d89378238223b51e` |
 | **Type** | `perf` (intentional CLI-default change; minor release 0.9.0 → 0.10.0) |
@@ -444,3 +444,29 @@ Production pipx remains `local-transcribe 0.8.1` and was not modified.
 
 Coordinator review of `perf/fast-queue-status`. Do not merge, tag, publish,
 upgrade production, or restart workers without separate authorization.
+
+## Coordinator approval and closure — 2026-12-13
+
+**Decision: APPROVED.** Coordinator approved feature HEAD
+`a5e9e7a273410a0272ae9a3b965cd1866500585f`, expected `main`
+`ceb869c4c864026796b0d7b1d89378238223b51e`, version **0.10.0**.
+
+Final gate on the approved feature tree (no implementation changes):
+
+| Check | Result |
+|-------|--------|
+| Full suite `pytest -q` | **413 passed, 12 skipped** |
+| Targeted `tests/test_status_fast.py tests/test_cli_batch_queue.py` | **34 passed** |
+| `ruff check --config pyproject.toml src tests` | **All checks passed** |
+| `python -m compileall -q src tests` | exit 0 |
+| `git diff --check` | exit 0 |
+| Secret scan (21 changed files; filename + content patterns) | **0 hits** |
+| Version consistency (`pyproject.toml`, `__init__.py`, `project_spec.md`, `CHANGELOG.md`, `WHATS_NEW.md`) | **0.10.0** |
+| `uv build --offline` | wheel + sdist **0.10.0** |
+| Isolated pipx CLI smoke (fresh isolated `PIPX_HOME`) | `lt version`/metadata **0.10.0**; default status wrote no compat; `--validate --write-compat` wrote it; `--help` exit 0 |
+| Default `lt status`, production queue, 5 runs | 0.65 / 0.64 / 0.66 / 0.64 / 0.64 s; median **0.64 s**; no compat write |
+
+Established performance and isolated 0.9.0 → 0.10.0 pipx upgrade evidence was
+preserved. Task record moved `review/` → `done/`, internal status `done`.
+Closure commit: `chore(task): close fast queue status task 045`. The
+coordinator-approved non-squash `--no-ff` merge into `main` follows.
