@@ -1183,6 +1183,15 @@ lt queue stats
 
 `lt status` / `lt report` become queue-aware (and may still emit compatibility views). They must not treat `batch_status.json` as authority.
 
+Status defaults are split by cost (0.10.0):
+
+* `lt status` counts `*.json` directory entries with one `os.scandir()` per state directory. It opens no execution JSON, checks no transcript files, and writes no compatibility artifact. It reports that transcript validation was not performed.
+* `lt status --validate` reads each completed execution record once and performs one direct `stat()` on the expected transcript path (authoritative `output_path`, else the canonical `<video_id>.json` / source-key filename under the configured transcripts root). This is a regular-file/nonzero-size check only; it is not content validation. `lt verify` remains the deeper integrity command.
+* `lt status --write-compat` regenerates `batch_status.json` from the queue only when requested. Combined with `--validate`, both operations share one queue traversal, one execution parse per record, and one metadata lookup per unique transcript path.
+* `--no-write-compat` remains accepted; it is equivalent to the default.
+
+`lt report` keeps its existing compatibility-export behavior. Queue-record disappearance and inaccessible state directories must be reported truthfully, not treated as empty.
+
 ---
 
 ## 16. Background Service

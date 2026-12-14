@@ -63,6 +63,19 @@ lt queue show <execution_id>           # full record
 lt queue show-source youtube:VIDEO_ID
 ```
 
+### Queue status (routine vs explicit audit)
+
+```bash
+lt status                     # cheap: counts state-directory entries only
+lt status --validate          # metadata-only expected-transcript check
+lt status --write-compat      # opt-in batch_status.json regeneration
+lt status --validate --write-compat
+```
+
+`--validate` checks regular-file type and nonzero size, not transcript
+contents. Use `lt verify` for deeper integrity checks. `--no-write-compat`
+remains accepted.
+
 ### Worker ops
 
 ```bash
@@ -90,7 +103,7 @@ lt queue export-pending
 ```bash
 lt transcribe "https://www.youtube.com/watch?v=VIDEO_ID" --direct --cookies-file ~/cookies.txt
 lt batch --input inputfile.txt --direct --resume
-lt status
+lt status          # queue status when configured; legacy batch_status fallback otherwise
 lt reconcile
 lt report
 ```

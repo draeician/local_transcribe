@@ -1,7 +1,7 @@
 # Project Specification — local-transcribe
 
 **Package:** `local-transcribe` (`lt` CLI)  
-**Version:** 0.9.0\
+**Version:** 0.10.0\
 **Status:** Active development  
 **Primary language:** Python 3.10+  
 **Install:** pipx / editable venv  
@@ -15,6 +15,7 @@ Local speech-to-text CLI using faster-whisper, with YouTube download via yt-dlp 
 - `lt transcribe` — single URL or local file (direct execution today)
 - `lt batch` — URL list with resume via `batch_status.json`
 - `lt reconcile` / `lt verify` / `lt status` / `lt report`
+- `lt status` is cheap by default (directory counts); `--validate` adds metadata-only transcript checks and `--write-compat` opts into compatibility export
 - `lt update` — refresh yt-dlp in the runtime
 - `lt doctor` — environment checks
 

@@ -2337,3 +2337,569 @@ window.
 Aether pipx change, Minion config edit, Minion pipx change, ref-api restart,
 production enqueue, NFS/ROCm change, tag, publication, release, or Nomnom
 installation was performed.
+
+## Task 045 — Fast queue status (PERF-FAST-STATUS), 2026-12-11, OpenCode
+
+### Branch and scope
+
+- Task ID: `PERF-FAST-STATUS`; task record
+  `.crules/tasks/wip/045-fast-queue-status.md` (moves to `review/` before push).
+- Branch `perf/fast-queue-status`, created from updated `origin/main`
+  `ceb869c4c864026796b0d7b1d89378238223b51e`. Local WIP marker
+  `.local-transcribe-wip` was created at `2026-12-11T21:10:30Z` and is ignored
+  via `.git/info/exclude`; it was never tracked, staged, or committed.
+- Host `minion-26`, user `draeician`, unprivileged. Production queue read-only:
+  `/opt/md2/music/youtube/transcripts/transcription-queue` (NFSv4.2 mount on
+  this host; 11,575 execution records at measurement time).
+- No worker stop/start, production queue record change, production compatibility
+  regeneration, NFS mount change, cache clear, tag, release, merge, or
+  production pipx modification.
+
+### Root cause (re-confirmed on current main)
+
+`summarize_queue()` called `QueueStore.list_executions()` for every state. That
+helper sorts `*.json` globs, opens and parses every execution record, and is
+called again by `build_compat_batch_status()` because `lt status` wrote
+`batch_status.json` by default. Each completed record also called
+`transcript_is_validated()` (`is_file()` plus `stat()`, often two metadata
+operations). The dominant cost was per-record NFS round trips, repeated for the
+compat view.
+
+### Implementation
+
+- `queue_reporting.scan_queue_directories()` uses one `os.scandir()` per state,
+  counts `.json` names only, never sorts, and records missing/unreadable state
+  directories instead of reporting them as empty.
+- Default `summarize_queue()` does not parse execution records, probe
+  transcripts, enumerate transcript directories, or write compatibility output.
+  It reports `transcript_validation: not_performed`; the CLI prints
+  `Transcript validation: not performed (use --validate ...)`.
+- `--validate` parses each completed execution once and resolves the expected
+  path from the recorded authoritative `output_path`, falling back to
+  `transcript_publish.transcript_filename(source_key)` under the configured
+  `transcripts.root` only when no path is recorded. It issues one `os.stat()`
+  per unique path and distinguishes present, missing, empty, non-regular,
+  inaccessible, and unreadable-record outcomes. It does not open transcript
+  JSON and explicitly says contents were not validated; `lt verify` remains the
+  integrity command.
+- `--write-compat` is opt-in. It reuses the same scan and caches. Combined with
+  `--validate`, there is one traversal, one parse per required record, and one
+  metadata lookup per unique transcript path. `--no-write-compat` remains
+  accepted.
+- Worker reporting is preserved. `inspect_workers()` gained
+  `processing_owner_fallback=False` for status so routine counting does not open
+  `processing/*.json`; slot lock metadata and diagnostic worker state supply the
+  current job when available. Legacy lock mapping to
+  `available`/`held_elsewhere`/`unavailable` is unchanged.
+- Compatibility schema and per-source rank/updated-at selection are preserved.
+  The existing `JsonStatusStore`/`safe_write_json` publisher is **not atomic**
+  (it truncates and rewrites in place); this pre-existing deficiency is
+  documented, not changed in this task.
+- `lt report` and `lt queue stats` behavior are unchanged. Legacy direct-mode
+  fallback when no queue is configured is unchanged.
+
+### Files changed
+
+`src/local_transcribe/services/queue_reporting.py`,
+`services/transcript_publish.py`, `services/worker_slots.py`, `cli.py`;
+`tests/test_status_fast.py` (new, 16 tests), `tests/test_cli_batch_queue.py`,
+`tests/test_worker_multi.py` (ANSI fixture only);
+`SPEC-queue.md`, `docs/QUEUE_OPERATOR.md`, `docs/QUEUE_DESIGN_DECISIONS.md`,
+`README.md`, `QUICK_REFERENCE.md`, `AGENTS.md`, `CLAUDE.md`, `CHANGELOG.md`,
+`docs/WHATS_NEW.md`, `pyproject.toml`, `src/local_transcribe/__init__.py`,
+`project_spec.md`, task record, and this handoff.
+
+### Before/after performance (minion-26, production NFS queue)
+
+Queue counts at measurement: 11,575 total — 0 pending, 0 processing, 0 retry,
+9,503 completed, 256 failed, 1,816 cancelled. Five runs each unless noted;
+wall/user/sys in seconds from `/usr/bin/time`.
+
+Baseline `ceb869c`, invoked with the current main source and installed
+dependencies:
+
+```text
+status (default, wrote compat each run):
+  24.98 / 19.99 / 19.79 / 23.08 / 21.18 wall; median 21.18, worst 24.98
+  user 6.34–6.67, sys 1.93–3.05
+status --no-write-compat:
+  10.16 / 13.07 / 10.53 / 10.08 / 10.14 wall; median 10.14, worst 13.07
+  user 4.30–4.58, sys 1.05–1.62
+```
+
+Candidate (this branch):
+
+```text
+status (default, no compat write):
+  0.66 / 0.64 / 0.65 / 0.63 / 0.71 wall; median 0.65, worst 0.71
+  user 2.36–2.41, sys 0.08–0.11
+status --validate:
+  12.20 / 9.43 / 9.31 / 9.31 / 9.26 wall; median 9.31, worst 12.20
+status --write-compat:
+  11.07 / 13.62 / 10.95 / 11.02 / 11.18 wall; median 11.02, worst 13.62
+status --validate --write-compat:
+  11.38 / 11.15 / 14.45 / 11.15 / 11.45 wall; median 11.38, worst 14.45
+```
+
+Exact invocation shape (source checkout; isolated HOME/XDG/TMPDIR):
+
+```bash
+python3 -c 'from local_transcribe.cli import main; main()' status \
+  --queue-dir /opt/md2/music/youtube/transcripts/transcription-queue \
+  --output-dir /tmp/opencode/perf-fast-status/candidate-out [flags]
+```
+
+Disposable 10,000-record queue, created with `initialize_queue_layout()` and
+the queue's atomic publication helper `link_publish_json()` under
+`/tmp/opencode/perf-fast-status/disposable-queue` (tmpfs):
+
+```text
+status default: 0.63 / 0.65 / 0.62 / 0.66 / 0.66 wall; median 0.65, worst 0.66
+```
+
+### Filesystem operation counts (instrumented, production queue)
+
+| Mode | scandir calls | execution JSON reads | transcript probes |
+|------|---------------|----------------------|-------------------|
+| default | 6 (one/state) | 0 | 0 |
+| `--validate` | 6 | 9,503 (9,503 unique) | 9,503 (9,503 unique) |
+| `--write-compat` | 6 | 11,575 (11,575 unique) | 9,503 (9,503 unique) |
+| `--validate --write-compat` | 6 | 11,575 (11,575 unique) | 9,503 (9,503 unique) |
+
+Normal status performed zero execution-content reads, zero transcript checks,
+and zero compatibility writes; combined mode did not repeat the queue scan,
+record parse, or transcript lookup.
+
+### Verification
+
+Baseline before changes (same checkout at `ceb869c`, system pytest 9.0.2 plus
+installed dependency site-packages): **6 failed, 383 passed, 12 skipped**. The
+six were pre-existing environment-sensitive failures: one Rich/`CliRunner` ANSI
+assertion and five pytest logging-capture/I/O failures. They are distinguishable
+from regressions and are not status behavior.
+
+Final gate (isolated dev venv `/tmp/opencode/perf-fast-status/venv`, pytest
+9.2.0; isolated `HOME`/`XDG_*`/`TMPDIR`):
+
+| Check | Command | Result |
+|-------|---------|--------|
+| Full suite | `PYTHONPATH=src NO_COLOR=1 .../venv/bin/python -m pytest -q` | **405 passed, 12 skipped** |
+| Targeted status | `pytest -q tests/test_status_fast.py tests/test_cli_batch_queue.py` | **26 passed** (before final test-only extension) |
+| Canonical Ruff | `ruff check --config pyproject.toml src tests` (cached ruff 0.17.6) | **All checks passed** |
+| Syntax | `python3 -m compileall -q src tests` | exit 0 |
+| Diff hygiene | `git diff --check` | exit 0 |
+| Build | `uv build --offline --out-dir /tmp/opencode/perf-fast-status/dist .` | wheel + sdist **0.10.0** |
+| Isolated pipx | separate `PIPX_HOME`/`PIPX_BIN_DIR`; install 0.10.0 wheel | `lt version` and `lt --version` = **0.10.0** |
+| CLI smoke | isolated `lt status` on empty disposable queue | default wrote no compat; `--validate --write-compat` wrote it |
+| Upgrade probe | isolated `lt update --dry-run` | correctly refused: Deno absent on minion-26 |
+
+`tests/test_worker_multi.py` now strips ANSI via the existing `plain()` fixture
+for its three cap/worker assertions; no assertion was removed or weakened.
+No test was skipped to make the gate pass.
+
+### Compatibility implications
+
+- `lt status` no longer writes `batch_status.json` by default. External scripts
+  that require automatic export must add `--write-compat` or keep using
+  `lt report` (whose behavior is unchanged). Documented in CHANGELOG,
+  WHATS_NEW, QUEUE_OPERATOR, README, QUICK_REFERENCE, and SPEC.
+- `--no-write-compat` remains accepted.
+- Compatibility schema and per-source selection semantics are preserved.
+  Missing/empty transcript error text now describes the metadata finding instead
+  of claiming content validation.
+- The non-atomic compatibility publisher deficiency is recorded in the Decision
+  Journal and task record.
+
+### Version
+
+0.9.0 → **0.10.0** (minor): an intentional CLI-default change plus new explicit
+flags, synchronized in `pyproject.toml`, `src/local_transcribe/__init__.py`,
+`project_spec.md`, `CHANGELOG.md`, and `docs/WHATS_NEW.md`. No tag or release.
+
+### Decision Journal
+
+Decision appended as §25 in `docs/QUEUE_DESIGN_DECISIONS.md`: routine status
+minimizes filesystem operations; expensive validation and compatibility export
+are explicit; shared data is not scanned repeatedly.
+
+### Blockers and next action
+
+No blocker for review. Production deployment/upgrade is not authorized. The
+previously observed single completed execution with a missing transcript is a
+separate investigation and was not repaired. Next action: coordinator review of
+`perf/fast-queue-status`; do not merge, tag, publish, upgrade production, or
+restart workers without separate authorization.
+
+- Branch: `perf/fast-queue-status`
+- Implementation commit: `1c8b17175133db671e249930ecd15aa3770d8f29`
+  (`perf(queue): eliminate redundant status filesystem operations`)
+- Correction commit: `ffc88881e6ba2d62d306854fa6fa9336d4d877c8`
+  (`fix(queue): correct status validation and compatibility safety`)
+
+### Review corrections — 2026-12-12
+
+Four defects found while re-reviewing the implementation against task 045 were
+corrected in `ffc8888`:
+
+1. `lt status --validate` now uses an explicit `--output-dir` as the transcript
+   root when a completed record has no recorded `output_path`. The CLI was
+   previously ignoring `-o` for validation and using the configured default.
+2. The fast scan counts only file entries, so a directory or other non-file
+   named `*.json` is not counted as an execution. `DirEntry.is_file()` uses the
+   directory-entry type on NFS; production timing did not regress (median
+   0.67 s).
+3. `--validate` reports a completed record that disappears during the scan as
+   `completed_execution_disappeared`, separate from
+   `completed_execution_unreadable`. Both appear in the table and JSON summary.
+4. `--write-compat` refuses to publish when the scan is incomplete or any
+   required execution record is unreadable or disappeared. The existing
+   `batch_status.json` is left untouched and the command exits nonzero with the
+   reason, so a partial view cannot replace a good compatibility file.
+
+Regression tests cover all four (`tests/test_status_fast.py`; 30 targeted tests).
+
+Verification on the correction tree (isolated `HOME`/`XDG_*`/`TMPDIR`, Python
+3.14.4, pytest 9.2.0):
+
+| Check | Result |
+|-------|--------|
+| Full suite | **409 passed, 12 skipped** |
+| Targeted status/reporting | **30 passed** |
+| Ruff | **All checks passed** |
+| `compileall` | exit 0 |
+| `git diff --check` | exit 0 |
+| Build | wheel + sdist **0.10.0** |
+| Isolated pipx | `lt version` / `lt --version` = **0.10.0** |
+| CLI smoke | default no compat; `--validate --write-compat` wrote it; incomplete scan refused and preserved the existing file |
+| Upgrade probe | `lt update --dry-run` refused (Deno absent) |
+| Default status, production queue, 5 runs | 0.67 / 0.65 / 0.67 / 0.69 / 0.68 s; median 0.67 s |
+
+No production deployment, worker restart, merge, tag, or release was performed.
+The review-correction documentation commit follows this code commit and contains
+the final branch head.
+
+## Task 045 correction — outstanding coordinator items (PERF-FAST-STATUS), 2026-12-13, OpenCode
+
+### State at start
+
+- Branch `perf/fast-queue-status`; fetched `origin` and verified local `HEAD` ==
+  `origin/perf/fast-queue-status` == `ec72367091ed8a50b32b8844c02b5cb47e6eba4e`.
+- Task record moved `.crules/tasks/review/045-fast-queue-status.md` →
+  `.crules/tasks/wip/045-fast-queue-status.md`, status `wip`.
+- Local-only `.local-transcribe-wip` recreated (ignored; never tracked).
+- All previous corrections (`1c8b171`, `ffc8888`, `ec72367`) preserved.
+- No merge, deploy, tag, release, worker restart, or production pipx change.
+
+### REQUIRED-1 — PASS (deterministic compatibility selection)
+
+`src/local_transcribe/services/queue_reporting.py`:
+
+- Added `_STATE_PRECEDENCE` and `_compat_selection_key()` returning the total
+  order `(rank, updated_at, STATE_DIRS precedence, execution filename)`.
+- `_build_compat_statuses()` selects the maximum key instead of the
+  order-dependent `rank == previous[0] and execution.updated_at >= …` test.
+  This reproduces the original sorted traversal (`STATE_DIRS` order over
+  `sorted(glob("*.json"))` with `>=` replacement) while never sorting a
+  directory during the scan.
+
+Regression:
+`tests/test_status_fast.py::test_compat_selection_is_deterministic_when_rank_and_timestamp_tie`
+supplies equal-rank, equal-timestamp records and runs the builder with forward
+and reversed per-state enumeration orders:
+
+- cross-state tie: `failed` vs `cancelled` (both rank 3) selects `cancelled`
+  (`attempts=3`, error `cancelled`);
+- same-state tie: lexicographically greater filename selects `failed-y`
+  (`attempts=5`, error `failed-y`);
+- both enumeration orders return identical selected executions/results.
+
+Mutation proof: restoring only the old `updated_at >=` comparison fails the new
+test under reversed order (`tie00000002` attempts 5 vs 4); the corrected code
+passes. No file was sorted and no unrelated traversal changed.
+
+### REQUIRED-2 — PASS (legacy worker execution visibility)
+
+`src/local_transcribe/services/queue_reporting.py`:
+
+- `_diagnostic_execution_id()` reads only `worker_state.json` (never a
+  `processing/*.json` execution record).
+- `_with_fallback_execution()` replaces the first active worker with a missing
+  `current_execution_id`, using `dataclasses.replace()` on the frozen report.
+- `summarize_queue()` now uses the fallback whenever an active report lacks the
+  id (not only when `legacy_lock == "exclusive"`). `format_worker_lines()` and
+  `_active_worker_payload()` are therefore built from the enriched report, so
+  the formatted lines, `active_workers`, and CLI output all show the fallback
+  execution id.
+
+Regressions in `tests/test_status_fast.py`:
+
+- `test_legacy_lock_worker_state_execution_is_visible` holds a **real**
+  exclusive `worker/worker.lock` in a child process and writes an active
+  `worker_state.json` with `legacy-exec-7`. Asserts
+  `worker_current_execution_id == "legacy-exec-7"`,
+  `job=legacy-exec-7` in `worker_lines`,
+  `active_workers[0]["current_execution_id"] == "legacy-exec-7"`, and the CLI
+  output contains `legacy-exec-7`.
+- `test_modern_slot_metadata_execution_is_visible` holds a real slot lock with
+  `slot-exec-9` and asserts the same four surfaces.
+
+Mutation proof: restoring the old exclusive-only fallback leaves the legacy
+line as `job=-` and fails `test_legacy_lock_worker_state_execution_is_visible`.
+The modern slot test remains green, confirming it covers the metadata path.
+
+### REQUIRED-3 — PASS (actual isolated pipx package upgrade)
+
+No `lt update --dry-run` was used as upgrade evidence. Baseline `0.9.0` was
+built from `main` (`ceb869c`), the corrected `0.10.0` from this branch, and
+both were installed into an isolated `PIPX_HOME`/`PIPX_BIN_DIR` under
+`/tmp/opencode`. Production pipx was not modified and still reports
+`local-transcribe 0.8.1`.
+
+Environment for every pipx/CLI command below:
+
+```bash
+export HOME=/tmp/opencode/task045-verify/pipx-upgrade/home
+export XDG_CONFIG_HOME=$HOME/.config
+export XDG_STATE_HOME=$HOME/.local/state
+export XDG_CACHE_HOME=$HOME/.cache
+export TMPDIR=/tmp/opencode/task045-verify/pipx-upgrade/tmp
+export PIPX_HOME=/tmp/opencode/task045-verify/pipx-upgrade/pipx
+export PIPX_BIN_DIR=/tmp/opencode/task045-verify/pipx-upgrade/bin
+export PIPX_DEFAULT_PYTHON=/usr/bin/python3.14
+export PATH=$PIPX_BIN_DIR:$PATH
+```
+
+Exact commands, outputs, and exit codes:
+
+| # | Command | Observed output | Exit |
+|---|---------|-----------------|------|
+| 1 | `uv build --offline --out-dir /tmp/opencode/task045-build/dist /tmp/opencode/task045-build/base` | `Successfully built local_transcribe-0.9.0.tar.gz` and `local_transcribe-0.9.0-py3-none-any.whl` | 0 |
+| 2 | `uv build --offline --out-dir /tmp/opencode/task045-build/dist .` | `Successfully built local_transcribe-0.10.0.tar.gz` and `local_transcribe-0.10.0-py3-none-any.whl` | 0 |
+| 3 | `pipx install --python /usr/bin/python3.14 /tmp/opencode/task045-build/dist/local_transcribe-0.9.0-py3-none-any.whl` | `installed package local-transcribe 0.9.0, installed using Python 3.14.4` | 0 |
+| 4 | `lt version` / `lt --version` | `local-transcribe version 0.9.0` | 0 / 0 |
+| 5 | `pipx runpip local-transcribe show local-transcribe` | `Name: local-transcribe`; `Version: 0.9.0` | 0 |
+| 6 | `/tmp/opencode/task045-verify/pipx-upgrade/pipx/venvs/local-transcribe/bin/python -c 'import importlib.metadata as m; print(m.version("local-transcribe"))'` | `0.9.0` | 0 |
+| 7 | `pipx install --force --python /usr/bin/python3.14 /tmp/opencode/task045-build/dist/local_transcribe-0.10.0-py3-none-any.whl` | `Installing to existing venv 'local-transcribe'`; `installed package local-transcribe 0.10.0` | 0 |
+| 8 | `lt version` / `lt --version` | `local-transcribe version 0.10.0` | 0 / 0 |
+| 9 | `pipx runpip local-transcribe show local-transcribe` | `Version: 0.10.0` | 0 |
+| 10 | `/tmp/opencode/task045-verify/pipx-upgrade/pipx/venvs/local-transcribe/bin/python -c 'import importlib.metadata as m; print(m.version("local-transcribe"))'` | `0.10.0` | 0 |
+| 11 | `lt status --queue-dir /tmp/opencode/task045-verify/pipx-upgrade/queue --output-dir /tmp/opencode/task045-verify/pipx-upgrade/out` | `pending 1`; no `batch_status.json`; `Worker NLM lock: available` | 0 |
+| 12 | `lt status --queue-dir /tmp/opencode/task045-verify/pipx-upgrade/queue --output-dir /tmp/opencode/task045-verify/pipx-upgrade/out --validate --write-compat` | non-empty `batch_status.json` written; `Transcript check: expected file metadata only` | 0 |
+| 13 | `lt status --help` | help rendered | 0 |
+
+Notes: `pipx install --force` was used because `pipx upgrade` only compares
+index-sourced versions; it upgraded the **existing** isolated venv
+(`.../pipx/venvs/local-transcribe`, same path before and after). The smoke queue
+contained one URL enqueued through the installed 0.10.0 package. The upgraded
+executable's default status wrote no compatibility file; combined mode wrote it.
+
+### Final verification gate
+
+Isolated `HOME`/`XDG_*`/`TMPDIR`; dev venv `/tmp/opencode/perf-fast-status/venv`
+(pytest 9.2.0):
+
+| Check | Result |
+|-------|--------|
+| Full suite `pytest -q` | **412 passed, 12 skipped** (409 prior + 3 new regressions) |
+| Targeted `tests/test_status_fast.py tests/test_cli_batch_queue.py` | **33 passed** |
+| `ruff check --config pyproject.toml src tests` | **All checks passed** |
+| `python -m compileall -q src tests` | exit 0 |
+| `git diff --check` | exit 0 |
+| `uv build --offline` | wheel + sdist **0.10.0** |
+| Default status, production queue, 5 runs | 0.75 / 0.64 / 0.71 / 0.66 / 0.65 s; median **0.66 s**, worst 0.75 s |
+| Default status compatibility write (production queue) | none; `batch_status.json` absent |
+| Instrumented default status (production queue, 11,589 records) | 6 state scandirs; **0** execution-content reads; **0** transcript probes |
+| Instrumented `--validate --write-compat` (production queue) | 6 state scandirs; 11,589 reads (11,589 unique); 9,517 probe calls (9,517 unique); **0** duplicate reads/probes; 11,135 compat entries |
+
+Reconfirmed: default status is under two seconds; exactly six queue state
+directory enumerations; zero execution-content reads, zero transcript lookups,
+and zero default compatibility writes in normal status; combined mode does not
+duplicate traversal, parsing, or transcript lookups.
+
+### Files changed (this correction)
+
+| File | Change |
+|------|--------|
+| `src/local_transcribe/services/queue_reporting.py` | deterministic compat key; diagnostic worker-state fallback reflected into active worker lines/payload |
+| `tests/test_status_fast.py` | 3 regressions (compat tie enumeration, legacy lock-backed worker, modern slot metadata); helper extended for attempts/error |
+| `.crules/tasks/wip/045-fast-queue-status.md` | moved back to `wip/`, then `review/`; REQUIRED-1/2/3 evidence and final gate |
+| `docs/QUEUE_DESIGN_DECISIONS.md` | Decision Journal §26 |
+| `HANDOFF.md` | this section |
+
+No production queue record, compatibility file, worker, NFS mount, transcript,
+or production pipx installation was modified.
+
+### Decision Journal
+
+Appended §26 to `docs/QUEUE_DESIGN_DECISIONS.md`: deterministic compatibility
+selection by total key; visible diagnostic worker fallback without reopening
+processing records; real isolated pipx 0.9.0 → 0.10.0 upgrade as the required
+release/upgrade evidence.
+
+### Blockers and next action
+
+No blocker. REQUIRED-1, REQUIRED-2, REQUIRED-3, and the full gate pass. Task 045
+is moved to `review/`. Correction code commit:
+`713e821cf8499ae01d3969497fb60f35ee2087af`; the final documentation commit
+contains this section. Next action is coordinator review only — do not merge,
+deploy, tag, release, restart workers, or change production pipx.
+
+## Task 045 final narrow correction — worker attribution (PERF-FAST-STATUS), 2026-12-13, OpenCode
+
+### State at start
+
+- Branch `perf/fast-queue-status`; fetched and verified local `HEAD` ==
+  `origin/perf/fast-queue-status` ==
+  `5dc9f9eff77420441a170c72a9de4613908a8644`.
+- Task record returned to `.crules/tasks/wip/045-fast-queue-status.md`, status
+  `wip`; local-only `.local-transcribe-wip` recreated.
+- All previous performance, compatibility, and pipx-upgrade corrections
+  preserved. Version remains **0.10.0**.
+- No merge, deploy, tag, release, worker restart, or production pipx change.
+
+### Worker attribution — PASS
+
+`src/local_transcribe/services/queue_reporting.py`:
+
+- `_diagnostic_execution_id()` is now called only when
+  `report.legacy_lock == "exclusive"`. Only the pre-0.9 exclusive lock
+  guarantees that the shared `worker/state.json` describes this single worker.
+- Modern slots use their own lock metadata as authority. A missing
+  `current_execution_id` is reported as unknown (`job=-`, payload `None`)
+  instead of borrowing another worker's execution from shared diagnostic state.
+- No directory scans, `processing/*.json` reads, caches, or dependencies were
+  added. The legacy exclusive fallback still enriches the formatted lines and
+  active-worker payload; deterministic compatibility selection is unchanged.
+
+### Regression — PASS
+
+`tests/test_status_fast.py::test_modern_slots_do_not_reuse_shared_diagnostic_execution`:
+
+- configures `queue.max_workers: 2` via the isolated XDG config;
+- holds modern slot 0 without `current_execution_id`;
+- holds modern slot 1 with `current_execution_id="other-worker-exec"`;
+- writes shared `worker/state.json` active with `other-worker-exec`, `slot=1`;
+- asserts `worker_current_execution_id is None`;
+- asserts `active_workers` payload `{0: None, 1: "other-worker-exec"}`;
+- asserts slot 0's formatted line is `job=-` and contains no
+  `other-worker-exec`;
+- asserts the CLI slot 0 line is `job=-` while slot 1 is
+  `job=other-worker-exec`.
+
+Mutation proof: removing the exclusive-lock gate makes
+`worker_current_execution_id == "other-worker-exec"` and fails this test.
+`test_legacy_lock_worker_state_execution_is_visible` and
+`test_compat_selection_is_deterministic_when_rank_and_timestamp_tie` remain green
+unchanged.
+
+### Verification gate — PASS
+
+Isolated `HOME`/`XDG_*`/`TMPDIR`; dev venv
+`/tmp/opencode/perf-fast-status/venv` (pytest 9.2.0):
+
+| Check | Result |
+|-------|--------|
+| Full suite `pytest -q` | **413 passed, 12 skipped** (412 prior + 1 new regression) |
+| Targeted `tests/test_status_fast.py tests/test_cli_batch_queue.py` | **34 passed** |
+| `ruff check --config pyproject.toml src tests` | **All checks passed** |
+| `python -m compileall -q src tests` | exit 0 |
+| `git diff --check` | exit 0 |
+| `uv build --offline` | wheel + sdist **0.10.0** |
+| Default status, production queue, 5 runs | 0.68 / 0.73 / 0.67 / 0.66 / 0.68 s; median **0.68 s**, worst 0.73 s |
+| Default status compatibility write (production queue) | none; `batch_status.json` absent |
+| Instrumented default status (production queue, 11,589 records) | 6 state scandirs; **0** execution-content reads; **0** transcript probes |
+| Instrumented `--validate --write-compat` | 6 state scandirs; 11,589 unique execution reads; 9,517 unique probes; **0** duplicates; 11,135 compat entries |
+
+### Isolated pipx upgrade — PASS
+
+The established procedure was rerun with the corrected wheel:
+
+| Step | Command | Observed output | Exit |
+|------|---------|-----------------|------|
+| Build 0.9.0 | `uv build --offline --out-dir /tmp/opencode/task045-build/dist /tmp/opencode/task045-build/base` | `local_transcribe-0.9.0-py3-none-any.whl` + sdist | 0 |
+| Build 0.10.0 | `uv build --offline --out-dir /tmp/opencode/task045-build/dist .` | `local_transcribe-0.10.0-py3-none-any.whl` + sdist | 0 |
+| Install 0.9.0 | `pipx install --python /usr/bin/python3.14 /tmp/opencode/task045-build/dist/local_transcribe-0.9.0-py3-none-any.whl` | `installed package local-transcribe 0.9.0` | 0 |
+| Verify 0.9.0 | `lt version`; `pipx runpip local-transcribe show local-transcribe`; `importlib.metadata.version(...)` | `0.9.0` | 0 |
+| Upgrade | `pipx install --force --python /usr/bin/python3.14 /tmp/opencode/task045-build/dist/local_transcribe-0.10.0-py3-none-any.whl` | `Installing to existing venv 'local-transcribe'`; `installed package local-transcribe 0.10.0` | 0 |
+| Verify 0.10.0 | `lt version`; `pipx runpip local-transcribe show local-transcribe`; `importlib.metadata.version(...)` | `0.10.0` | 0 |
+| Status smoke | default `lt status`; `--validate --write-compat`; `--help` | exit 0; default wrote no compat; combined wrote it | 0 |
+
+Environment paths were the established isolated ones under
+`/tmp/opencode/task045-verify/pipx-upgrade/` (separate `PIPX_HOME`,
+`PIPX_BIN_DIR`, `HOME`, XDG dirs, and `TMPDIR`). Production pipx remains
+`local-transcribe 0.8.1` and was not modified.
+
+### Files changed (this correction)
+
+| File | Change |
+|------|--------|
+| `src/local_transcribe/services/queue_reporting.py` | legacy-exclusive-only shared diagnostic fallback; modern slots keep lock metadata authority |
+| `tests/test_status_fast.py` | two-slot attribution regression |
+| `.crules/tasks/wip/045-fast-queue-status.md` | final correction evidence (moved to `review/` after the gate) |
+| `docs/QUEUE_DESIGN_DECISIONS.md` | Decision Journal §27 |
+| `HANDOFF.md` | this section |
+
+No production queue record, compatibility file, worker, NFS mount, transcript,
+or production pipx installation was modified.
+
+### Blockers and next action
+
+No blocker. The attribution correction and full gate pass. Task 045 is moved to
+`review/`. Correction code commit:
+`9d71c1b4d23e5706f03767a22fea553f2c30c16f`; the final documentation commit
+contains this section. Next action is coordinator review only — do not merge,
+deploy, tag, release, restart workers, or change production pipx.
+
+## Task 045 approval, closure, and merge (PERF-FAST-STATUS), 2026-12-13, OpenCode
+
+### Coordinator approval
+
+**Decision: APPROVED.** Coordinator approved feature HEAD
+`a5e9e7a273410a0272ae9a3b965cd1866500585f`, expected `main`
+`ceb869c4c864026796b0d7b1d89378238223b51e`, version **0.10.0**. Scope is the
+approved non-squash `--no-ff` merge, task closure, remote verification, and
+cleanup. Production deployment/upgrade, tagging, publishing, worker restarts,
+and production queue changes are not authorized.
+
+### Preparation verification
+
+- Local WIP marker recreated (ignored via `.git/info/exclude`).
+- `origin` fetched: feature HEAD `a5e9e7a273410a0272ae9a3b965cd1866500585f`
+  matched approved HEAD; local `main` and `origin/main` both
+  `ceb869c4c864026796b0d7b1d89378238223b51e` matched expected main.
+- Working tree clean apart from the ignored WIP marker.
+- No implementation changes were introduced.
+
+### Final verification gate — PASS
+
+Run on the approved feature tree (isolated `HOME`/`XDG_*`/`TMPDIR`; dev venv
+`/tmp/opencode/perf-fast-status/venv`, pytest 9.2.0):
+
+| Check | Result |
+|-------|--------|
+| Full suite `pytest -q` | **413 passed, 12 skipped** |
+| Targeted `tests/test_status_fast.py tests/test_cli_batch_queue.py` | **34 passed** |
+| `ruff check --config pyproject.toml src tests` | **All checks passed** |
+| `python -m compileall -q src tests` | exit 0 |
+| `git diff --check` | exit 0 |
+| Secret scan (21 changed files; filename + content patterns) | **0 hits** |
+| Version consistency (`pyproject.toml`, `__init__.py`, `project_spec.md`, `CHANGELOG.md`, `WHATS_NEW.md`) | **0.10.0** |
+| `uv build --offline` (fresh `/tmp/opencode/task045-final-dist`) | wheel + sdist **0.10.0** |
+| Isolated pipx CLI smoke (fresh `/tmp/opencode/task045-final-gate`) | installed 0.10.0; `lt version`/`lt --version`/metadata **0.10.0**; default status wrote no compat; `--validate --write-compat` wrote it; `--help` exit 0 |
+| Default `lt status`, production queue, 5 runs | 0.65 / 0.64 / 0.66 / 0.64 / 0.64 s; median **0.64 s**; no compat write |
+
+Preserved established evidence: production default status under two seconds
+and zero execution-content reads; isolated 0.9.0 → 0.10.0 pipx upgrade verified
+in the prior corrections.
+
+### Task closure
+
+- Task record moved `.crules/tasks/review/045-fast-queue-status.md` →
+  `.crules/tasks/done/045-fast-queue-status.md`; internal status set to `done`.
+- Closure commit on `perf/fast-queue-status`:
+  `chore(task): close fast queue status task 045`.
+- Feature branch pushed and its remote HEAD verified before merging.
+- Normal non-squash `--no-ff` merge into `main`, preserving all nine reviewed
+  commits and the closure commit. Final merge/cleanup hashes are reported in the
+  session completion report; no tag, publish, deploy, production upgrade,
+  worker restart, or production queue record change was performed.

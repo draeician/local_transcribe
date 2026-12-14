@@ -147,6 +147,7 @@ lt transcribe "https://youtube.com/watch?v=VIDEO_ID" --no-wait
 lt batch --input inputfile.txt
 
 # Watch the queue
+lt status                                  # cheap counts; no files opened
 lt queue stats
 lt queue list                              # all states, oldest first (limit 60)
 lt queue list pending                      # one status
@@ -170,7 +171,8 @@ All functionality is available through the unified `lt` command:
 - `lt worker` — run, install, status, start/stop/restart, logs
 - `lt transcribe` — enqueue (default) or `--direct` in-process
 - `lt batch` — bulk enqueue (default) or `--direct` BatchPipeline
-- `lt reconcile` / `lt verify` / `lt status` / `lt report` — legacy batch ledger helpers
+- `lt status` — queue counts (default); `--validate` metadata-only transcript check; `--write-compat` compatibility export
+- `lt reconcile` / `lt verify` / `lt report` — legacy batch ledger and integrity helpers
 - `lt doctor` — environment + queue/NFS diagnostics
 - `lt update` — refresh yt-dlp / check Deno
 

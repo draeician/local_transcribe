@@ -172,8 +172,13 @@ def test_summarize_and_compat(tmp_path: Path) -> None:
 
     summary = summarize_queue(q)
     assert summary.counts["completed"] == 1
-    assert summary.completed_validated == 1
+    assert summary.transcript_validation == "not_performed"
+    assert summary.completed_transcript_present == 0
     assert summary.worker_lock in {"available", "held_elsewhere", "unavailable"}
+
+    validated = summarize_queue(q, validate=True)
+    assert validated.transcript_validation == "metadata_only"
+    assert validated.completed_transcript_present == 1
 
     compat_path = tmp_path / "out" / "batch_status.json"
     write_compat_batch_status(q, compat_path)
@@ -215,6 +220,21 @@ def test_cli_status_queue_authoritative(tmp_path: Path) -> None:
     assert "Queue Status" in result.output
     assert "authoritative" in result.output
     assert "pending" in result.output
+    assert "Transcript validation: not performed" in result.output
+    assert not (out_dir / "batch_status.json").is_file()
+
+    explicit = runner.invoke(
+        app,
+        [
+            "status",
+            "--queue-dir",
+            str(q),
+            "--output-dir",
+            str(out_dir),
+            "--write-compat",
+        ],
+    )
+    assert explicit.exit_code == 0, explicit.output
     assert (out_dir / "batch_status.json").is_file()
 
 

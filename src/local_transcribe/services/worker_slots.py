@@ -288,18 +288,29 @@ def _processing_owner_index(queue_dir: Path) -> dict[int, str]:
     return owners
 
 
-def inspect_workers(queue_dir: Path, max_workers: int) -> WorkerInspection:
+def inspect_workers(
+    queue_dir: Path,
+    max_workers: int,
+    *,
+    processing_owner_fallback: bool = True,
+) -> WorkerInspection:
     """Report the cap and lock-backed active workers.
 
     A slot counts as active only while its exclusive NLM lock is held.
     Stale JSON left by a crashed worker is ignored once the lock is free.
+
+    ``processing_owner_fallback`` opens ``processing/*.json`` to recover the
+    current execution id for pre-0.9 workers or missing slot metadata. Routine
+    ``lt status`` disables it so counting opens no execution records.
     """
     queue_dir = Path(queue_dir)
     cap = int(max_workers)
     legacy = probe_legacy_lock(worker_lock_path(queue_dir))
     if legacy == "exclusive":
         meta = read_lock_metadata(worker_lock_path(queue_dir))
-        owners = _processing_owner_index(queue_dir)
+        owners = (
+            _processing_owner_index(queue_dir) if processing_owner_fallback else {}
+        )
         current = next(iter(owners.values()), None) if len(owners) == 1 else None
         if current is None and owners:
             current = next(iter(owners.values()))
@@ -314,7 +325,7 @@ def inspect_workers(queue_dir: Path, max_workers: int) -> WorkerInspection:
         )
         return WorkerInspection(max_workers=cap, legacy_lock=legacy, active=active)
 
-    owners = _processing_owner_index(queue_dir)
+    owners = _processing_owner_index(queue_dir) if processing_owner_fallback else {}
     active_list: list[ActiveWorker] = []
     for slot in range(cap):
         if not _slot_busy(queue_dir, slot):

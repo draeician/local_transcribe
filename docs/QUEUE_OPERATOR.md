@@ -110,6 +110,26 @@ Claiming a job publishes `pending/` → `processing/` with `link()` and holds `w
 
 `lt queue stats`, `lt queue doctor`, and `lt status` print the cap and each active worker (host, pid, current job). A slot is active only while its lock is held; a leftover JSON file from a dead worker is not treated as a live worker.
 
+### Queue status: routine vs explicit audit
+
+`lt status` is the cheap routine command. It counts execution JSON directory entries only, opens no execution records, checks no transcript files, and writes no `batch_status.json`. The output says that transcript validation was not performed. It is safe to run repeatedly while workers are active; the counts are a live directory view, not a transactional snapshot.
+
+Use the explicit modes when you need more:
+
+```bash
+lt status --validate              # one direct metadata check per completed job
+lt status --write-compat          # regenerate batch_status.json from the queue
+lt status --validate --write-compat
+```
+
+`--validate` reads each completed execution once and performs one `stat()` on its expected transcript: the recorded `output_path`, or the canonical filename under the configured transcripts root when no path is recorded. It distinguishes missing, empty, non-regular, and inaccessible files/an unreadable execution record. It does **not** parse transcript JSON or prove content integrity; use `lt verify` for that.
+
+`--write-compat` is opt-in. Existing scripts that relied on `lt status` writing `batch_status.json` must add `--write-compat` (or call `lt report`, which keeps its existing behavior). `--no-write-compat` remains accepted for compatibility.
+
+An explicit `--output-dir` is also the transcript root for `--validate` when a completed record has no recorded output path. `--write-compat` refuses to publish if any state directory could not be scanned or any required execution record is unreadable or disappeared; the existing `batch_status.json` is left untouched so a partial view never replaces a good one.
+
+If a state directory is missing or unreadable, status prints an `unavailable` warning and excludes it from the total instead of reporting it as an empty directory.
+
 YouTube downloads still share one admission budget. Concurrent workers serialize updates to `worker/rate-limit.json` with an NLM lock.
 
 `lt queue repair` takes an exclusive lock on `worker/worker.lock`, so stop the workers first. A waiting `lt transcribe` does not start an extra worker while any 0.9 worker holds that shared lock; the standby workers on the worker hosts fill free slots.

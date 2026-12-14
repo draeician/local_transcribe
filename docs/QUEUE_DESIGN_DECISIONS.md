@@ -758,3 +758,47 @@ and the preflight ancestry, the feature worktree was removed, the local and
 remote feature branch deleted, and the WIP marker removed. Durable
 deployment/rollback artifacts and evidence were retained for the production
 window.
+
+## 25. Fast routine status and explicit, shared audits (PERF-FAST-STATUS, 2026-12-11)
+
+**Decision.** Routine operational status must minimize filesystem operations, especially over NFS. Expensive validation and compatibility exports must be explicit, and shared data must not be scanned repeatedly.
+
+**Context.** On minion-26 the production queue held 11,575 execution records and 9,503 completed executions. `lt status` previously opened and parsed every execution JSON, checked completed transcript files one by one, and repeated most of that work to regenerate `batch_status.json` every run. Measured medians were 21.18 s for the default command and ~10 s with compatibility output disabled. The workload is dominated by per-record network metadata and content reads, not by the number of queue states.
+
+**Implementation rules.**
+
+- Default `lt status` enumerates each state directory once with `os.scandir()` and counts `*.json` names. It does not sort, open execution records, stat individual entries, enumerate transcript directories, or check transcript files. It performs no compatibility write and states that transcript validation was not performed.
+- Worker lock/slot/state reporting is preserved, including multi-worker slots. Status inspection disables the `processing/*.json` owner fallback so routine counting opens no execution record; slot lock metadata and diagnostic worker state supply the current job when available.
+- `--validate` parses each completed execution at most once and resolves the expected transcript from the recorded authoritative `output_path`, falling back to the canonical publisher filename under the configured transcripts root only when no path is recorded. It issues one `os.stat()` per unique path and classifies present, missing, empty, non-regular, inaccessible, or unreadable-record outcomes. It never parses transcript JSON.
+- `--write-compat` is opt-in and reuses the same scan, execution cache, and transcript-probe cache as `--validate`. `--no-write-compat` remains accepted. Compatibility schema and per-source rank/updated-at selection are preserved.
+- A missing or unreadable state directory is reported as `unavailable` with its error and excluded from the total. Directory counts are a live view, not a transactional snapshot while workers are active.
+- The existing compatibility publisher (`JsonStatusStore`/`safe_write_json`) is not atomic (it truncates and rewrites in place). This deficiency is recorded rather than silently changed in this performance task.
+
+**Consequences.** Normal status is bounded by six directory enumerations and runs in under a second on the measured NFS queue. Auditing and compatibility export remain available but intentionally cost one read per required execution and one metadata lookup per unique transcript. Integrations that assumed `lt status` wrote `batch_status.json` must opt in with `--write-compat` or continue using `lt report`.
+
+**Out of scope.** No database, cache, background indexer, new dependency, queue/transcript filename change, migration, worker scheduling/lock/reservation/generation change, or unrelated refactor. The separate missing-transcript completion observation is not repaired here.
+
+## 26. Coordinator corrections for fast status: deterministic compat, visible legacy worker, real upgrade gate (PERF-FAST-STATUS correction, 2026-12-13)
+
+**Decision.** Three corrections are required before task 045 can leave review.
+
+1. **Compatibility selection must not depend on `scandir()` order.** `_build_compat_statuses()` selects the maximum of an explicit total key `(rank, updated_at, STATE_DIRS precedence, execution filename)`. This preserves the original behaviour — states in `STATE_DIRS` order over `sorted(glob("*.json"))` with `updated_at >=` replacement — without sorting a directory. Equal-rank, equal-timestamp records therefore always select the same execution regardless of enumeration order.
+2. **Available worker execution information must be displayed.** When lock or slot metadata omits `current_execution_id`, the diagnostic `worker_state.json` fallback is reflected into the active worker used by the formatted lines and active-worker payload. The CLI and summary data show the same id. `processing/*.json` is still never opened by routine status.
+3. **Upgrade evidence must come from an actual pipx package upgrade.** `lt update --dry-run` does not exercise the local Python package upgrade and is not acceptable evidence. The gate builds the 0.9.0 baseline from `main` and the corrected 0.10.0 wheel, installs 0.9.0 into an isolated `PIPX_HOME`/`PIPX_BIN_DIR`, upgrades that existing installation to 0.10.0, verifies both the CLI and installed metadata (`pipx list`, `pipx runpip ... show`, `importlib.metadata`), and runs `lt status` smoke tests through the upgraded executable. Production pipx is not modified.
+
+**Consequences.** Compatibility output is reproducible under NFS directory-order changes. Legacy lock-backed workers no longer hide a known job id in status output. Release/upgrade claims for this task are backed by a real 0.9.0 → 0.10.0 isolated pipx transition rather than a dry-run probe. These corrections add no processing-record reads and do not change the fast default path: production default status remained ~0.66 s median with 6 state scandirs, 0 execution reads, and 0 transcript probes.
+
+## 27. Worker execution attribution: lock metadata is authoritative; shared diagnostic state is legacy-only (PERF-FAST-STATUS correction, 2026-12-13)
+
+**Decision.** When a modern worker slot's own lock metadata does not contain `current_execution_id`, status reports the execution as unknown. It must not fill the gap from the shared `worker/state.json`. Shared diagnostic execution state is used only for the pre-0.9 exclusive worker, where `worker.lock` proves a single writer.
+
+**Context.** Multiple modern workers write the same diagnostic `worker/state.json`. Injecting that value into whichever slot is missing an id can attribute one worker's job to another. Slot lock metadata is per-slot and is the authority; `worker/state.json` is informational only per SPEC §9.5–9.6.
+
+**Implementation rules.**
+
+- The diagnostic fallback is gated on `legacy_lock == "exclusive"`. That branch still enriches the formatted worker line and active-worker payload.
+- Modern slots use only their slot lock metadata. A missing id renders as `job=-` in worker lines and `None` in the active-worker payload.
+- No directory scans, `processing/*.json` reads, caches, or dependencies are added.
+- A regression test holds two modern slots, one without an id and one with `other-worker-exec`, and writes shared state pointing at the occupied slot. It asserts the missing slot remains unknown and the shared id is not attributed to it.
+
+**Consequences.** Status can display fewer execution ids in a transient modern-worker state, but it cannot misattribute one worker's job to another. Default status remains cheap: production median 0.68 s, 6 state scandirs, 0 execution-content reads, 0 transcript probes.

@@ -15,7 +15,8 @@ Entry point: Typer app in `src/local_transcribe/cli.py` (console script `lt`).
 | `lt batch` | Default: bulk enqueue; `--direct` for BatchPipeline | `lt batch --input urls.txt` |
 | `lt reconcile` | Compare input / finished.dat / transcript files | `lt reconcile --input urls.txt` |
 | `lt verify` | Verify completed URLs have transcripts | `lt verify --mode quick` |
-| `lt status` / `lt report` | Legacy `batch_status.json` helpers (direct mode) | `lt status` |
+| `lt status` | Queue counts by default; `--validate` metadata-only transcript check; `--write-compat` compatibility export | `lt status --validate` |
+| `lt report` | Failure report plus compatibility export; legacy `batch_status.json` fallback when no queue | `lt report` |
 | `lt doctor` | Environment + queue/NFS diagnostics | `lt doctor` |
 | `lt update` | Refresh yt-dlp / check Deno | `lt update` |
 

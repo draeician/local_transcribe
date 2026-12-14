@@ -35,6 +35,15 @@ def _video_id_from_source_key(source_key: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]", "_", source_key)
 
 
+def transcript_filename(source_key: str) -> str:
+    """Return the canonical transcript filename for ``source_key``.
+
+    YouTube sources use ``<video_id>.json``. Local/file sources keep the
+    historical publisher naming rules so status lookups agree with publication.
+    """
+    return f"{_video_id_from_source_key(source_key)}.json"
+
+
 def validate_transcript_payload(
     data: Mapping[str, Any],
     *,
@@ -122,7 +131,7 @@ def publish_transcript(
     root = Path(transcripts_root)
     root.mkdir(parents=True, exist_ok=True)
     video_id = _video_id_from_source_key(source_key)
-    final_path = root / f"{video_id}.json"
+    final_path = root / transcript_filename(source_key)
 
     expected_id = video_id if source_key.startswith("youtube:") else None
     validate_transcript_payload(
