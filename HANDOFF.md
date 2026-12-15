@@ -2903,3 +2903,93 @@ in the prior corrections.
   commits and the closure commit. Final merge/cleanup hashes are reported in the
   session completion report; no tag, publish, deploy, production upgrade,
   worker restart, or production queue record change was performed.
+
+## Task 046 / DEPLOY-PREFLIGHT-0100 — v0.10.0 production upgrade preflight (BLOCKED), 2026-12-15, OpenCode
+
+### Outcome: BLOCKED — no production change authorized or performed
+
+Task 046 remains in `wip/` with the local-only `.local-transcribe-wip` marker.
+All executable technical gates passed, but required three-host discovery cannot
+verify **Nomnom**: SSH from both Minion and Aether returns
+`draeician@nomnom: Permission denied (publickey,password).` (exit 255). DNS
+resolves `nomnom.draeician.com` (`192.168.22.50`) and Tailscale lists
+`100.69.237.110 nomnom`, but no authorized key/config exists on the inspected
+hosts. Minion SSH config has no Nomnom alias. The production queue has stale
+`worker/slots/slot-1.lock` metadata claiming Nomnom PID 1434777 from
+2026-11-20 (lock not currently held) and `queue.id` `created_by: nomnom`, so
+Nomnom's `lt` install, worker/producer activity, config, and `batch_status.json`
+consumers cannot be ruled out. Fail closed.
+
+### Preflight evidence completed (all sanitized Git changes are docs/task only)
+
+Staging root on Minion:
+`/home/draeician/.local/share/local-transcribe/deploy-artifacts/20261215T0040Z-v0.10.0/`
+(outside Git; raw config copies/ROCm tarball/raw strace stay outside Git).
+Full record: `.crules/tasks/wip/046-deploy-preflight-v0.10.0.md`; runbook:
+`docs/QUEUE_UPGRADE_v0.10.0_RUNBOOK.md`; Decision Journal §28.
+
+- Candidate built from clean `git archive 910937e75fbe68ba6e8b638d983d7da1f931d001`
+  using offline tools: wheel `b0d6fd78cf9d71d2799084c5a95234771d1c52887da3d3581ded2eb927d330c6`,
+  sdist `07ee7e1316d95d0b8516f8cfefa8a6268e9851bdef81b6c4284125d10c4b2a82`;
+  all 44 wheel `.py` files match commit; dependencies unchanged.
+- Clean-tree gate on `910937e`: targeted status tests **34 passed**; full suite
+  **413 passed, 12 skipped**; canonical Ruff 0.17.6 **All checks passed**;
+  compileall exit 0; offline build exit 0.
+- Fresh rollback baselines captured on both hosts: Minion 0.8.1 installed tree
+  `d4ef974bbe7952c41007f8a25a1db6343d32ea2149a38aac77c88d597a533aaf`
+  (provenance matches `b3cf22ee5da337fab9dcd37fb97506f5beab012b`); Aether 0.9.0
+  installed tree `00b715efe3a72a06c09b11e5301ea7bf9552dce531bc7b300266973d995f5b70`
+  (matches `42d12b251db1f5aea004d3208dc6b9adabbf5713`); Aether injected ROCm
+  `ctranslate2 4.8.3`, `rocm-sdk-core`/`rocm-sdk-libraries-gfx1151`
+  `7.13.0a20260515`, libhsa sha256 `97fbbeda...`; protected config copies mode
+  0600 and original config hashes captured (Minion `bc415d3a...`, Aether
+  `e4d37bcd...`).
+- Isolated offline pipx rehearsal passed upgrade -> rollback -> re-upgrade with
+  captured-tree hash verification on both hosts. Minion 0.8.1 -> 0.10.0 ->
+  0.8.1 -> 0.10.0 exercised queue CLI/status/compat and real ref-api venv
+  external `lt` producer path. Aether 0.9.0 -> 0.10.0 -> 0.9.0 -> 0.10.0
+  preserved ROCm and passed local GPU transcription at every stage
+  (`gpu_backend=amd-rocm`, one GPU, non-empty transcript) while production
+  worker PID 4159715/config hash stayed untouched on a disposable queue.
+- Real NFSv3 cross-host lab passed: 0.8.1 exclusive lock mutually excludes
+  0.9/0.10 shared/slot workers; 0.9/0.10 shared/slot workers coexist; per-job
+  claims block competing claims/recovery while held; post-SIGKILL recovery
+  honors `max_attempts` (retry vs failed) and clears token/lease; lock files
+  retained. Minion pytest NFS lab 11 passed. Minion NFSv4.2 producer lab passed
+  (producer CLI works; `queue path` reports expected NFS version mismatch);
+  Minion remains producer-only, do not change mounts/config or start worker.
+- Candidate 0.10 default status on production queue read-only: 5 runs
+  0.680-0.725 s (median 0.703 s); strace showed 1 directory open per state dir,
+  **0 execution JSON opens/stats**, 0 writes/renames, no `batch_status.json`
+  access/write; sha256 stayed `d9151de18e48f783c2885509c8dc0566e23be812969c2f1d206dfbda01e5d00e`;
+  only existing lock paths probed with no metadata change; output reports
+  `Transcript validation: not performed` and active slot 0 aether PID 4159715.
+- Production observation: Minion `lt 0.8.1`, `ref-api` PID 2188 active,
+  `refwatch` PID 2176, no local-transcribe worker unit; Aether `lt 0.9.0`,
+  worker service active/enabled PID 4159715 (`NRestarts=30`), slot 0,
+  `max_workers: 2`. No accessible `batch_status.json`/`lt status` consumer
+  found on Minion/Aether; Nomnom unknown. Hidden stale 0-byte
+  `.9e27...tmp.nomnom...` file in `processing/` and stale slot-1 lock metadata
+  remain untouched. Production worker independently completed its pre-existing
+  retry job during observation (completed 9632 -> 9634); no test key touched
+  production.
+
+### Documentation audit (reported only; app docs not edited)
+
+`SPEC-queue.md` still has single-exclusive-worker/no-multi-active assumptions
+and lacks shared lock/slot/claim/lease semantics in many sections though §15.5
+status is updated; `project_spec.md` says no multi-active workers;
+`AGENTS.md` says sole NLM lock holder/exclusive ownership; `docs/QUEUE_OPERATOR.md`
+still assumes Aether and Nomnom worker hosts and only covers 0.8->0.9 not
+0.8.1->0.10.0 or 0.10 status defaults; early `docs/QUEUE_DESIGN_DECISIONS.md`
+sections need supersession notes. README/QUICK_REFERENCE status flag docs are
+consistent.
+
+### Blocker and next action
+
+Nomnom read-only verification or an explicit coordinator scope decision is
+required. Do not modify SSH keys/config, services, pipx, mounts/config, or
+production queue from this task. After clearance, coordinator reviews residual
+constraints and authorizes a separate production window; only then may the
+proposed runbook be executed. No merge/tag/publish/deploy/worker restart/
+production pipx change occurred.
