@@ -1,15 +1,16 @@
-# v0.10.0 production upgrade and rollback runbook (PROPOSED — NOT AUTHORIZED)
+# v0.10.0 production upgrade and rollback runbook (PREFLIGHT APPROVED — PRODUCTION EXECUTION NOT AUTHORIZED)
 
-**Status: WIP / NOT APPROVED FOR EXECUTION.** This document records the
-procedure proven by isolated preflight rehearsals for Task 046
-(`DEPLOY-PREFLIGHT-0100`). It is **not** authorization to change production.
+**Status: Preflight approved — production execution not authorized.** This
+document records the procedure proven by isolated preflight rehearsals for
+Task 046 (`DEPLOY-PREFLIGHT-0100`). Coordinator approval covers the preflight
+merge and task closure only; it is **not** authorization to change production.
 Drae supplied the operator-verified **Nomnom** inventory: Nomnom is a 0.9.0
 manual producer only with `local-transcribe-worker.service` disabled. The
 former discovery blocker is cleared for planning, and the required Nomnom-local
 artifact verification/backup/isolated rehearsal (§8) was executed locally on
-Nomnom on 2026-12-15 and **PASSED** (Task 046 moved to `review/`). A separate,
-explicitly authorized change window is still required. Do not execute any
-production step until the coordinator has verified the §8 evidence and opened
+Nomnom on 2026-12-15 and **PASSED**. Task 046 was reviewed, approved for merge,
+and closed. A separate, explicitly authorized production change window is still
+required. Do not execute any production step until the coordinator has opened
 that separate change window.
 
 - Candidate: `local_transcribe 0.10.0` from
@@ -48,10 +49,11 @@ Evidence in `BASE/`: `dist/`, `gate/`, `nfs-lab/`, `rehearsal-minion/`,
 strace remain outside Git.
 
 `BASE` means the staging root above. On Aether use the mirrored subset at the
-same path; the 848 MiB ROCm tarball is host-local on Aether. Nomnom now has a
+same path; the 848 MiB ROCm tarball is host-local on Aether. Nomnom has a
 captured host-local `BASE` baseline and sanitized §8 evidence created locally
-on Nomnom on 2026-12-15 (Task 046 moved to `review/`); its raw protected config
-copy and baseline tarball remain outside Git.
+on Nomnom on 2026-12-15 (Task 046 approved and closed); its raw protected config
+copy and baseline tarball remain outside Git. All deployment and rollback
+artifacts remain retained for the separately authorized production window.
 
 ## 2. Topology and hard constraints
 
@@ -94,8 +96,14 @@ against restored/older versions with production gates enforcing idle windows:
   before replacing `lt` and keep them quiesced through verification. Minion is
   quiesced at `ref-api.service`; Nomnom is a manual producer with its worker
   disabled and no active ref-api/refwatch/timer/cron — quiesce any manual
-  `lt`/ref-cli writer locally and keep it quiesced. Admin writes (`queue
-  repair`, `import`, `force`) are forbidden during the window.
+  `lt`/ref-cli writer locally and keep it quiesced. **Rollback to differing
+  producer versions requires preventing concurrent mixed-version writes:** a
+  rollback from 0.10.0 to Minion 0.8.1 and/or Nomnom 0.9.0 is supported only
+  while all producers are quiesced before any version change and remain
+  quiesced until every host runs its intended restored version and no
+  old-version writer remains. Do not allow 0.8.1/0.9.0 and 0.10.0 producers to
+  write concurrently in either direction. Admin writes (`queue repair`,
+  `import`, `force`) are forbidden during the window.
 - **0.8.1 ↔ 0.9/0.10 worker exclusivity.** A 0.8.1 worker takes exclusive
   `worker/worker.lock`; 0.9/0.10 workers take a shared lock on that file plus
   exclusive per-slot locks. They cannot coexist. No 0.8.1 worker exists on
@@ -375,6 +383,13 @@ edit queue records.
 
 ### Rollback order
 
+**Differing-version rollback requires prevention of concurrent mixed-version
+writes.** Quiesce all Minion and Nomnom producers before changing any producer
+version, keep them quiesced through the rollback and verification, and resume
+only after every host runs its intended restored version with no old-version
+`lt`/ref-cli writers remaining. Never run 0.8.1/0.9.0 and 0.10.0 producers
+concurrently.
+
 1. **Re-quiesce Minion and Nomnom producers.** Minion: stop/keep stopped
    `ref-api.service`; verify no new `lt` writer. Nomnom manual producer:
    coordinate local freeze with Drae/local agent; confirm no active `lt`/
@@ -475,10 +490,10 @@ summaries only in Git if needed):
   worker, worker service disabled/inactive, no active ref-api/refwatch or
   timer/cron, NFSv3 hard/TCP, correct queue path/UUID, `max_workers: 2`); no
   longer an unresolved discovery blocker. The §8 local baseline/rehearsal was
-  executed locally on Nomnom on 2026-12-15 and **PASSED**; Task 046 moved to
-  `review/` for coordinator verification and cutover still requires a separate
-  authorized change window. Nomnom is **manual producer only**; never
-  enable/start its worker.
+  executed locally on Nomnom on 2026-12-15 and **PASSED**; Task 046 was
+  reviewed, approved for merge, and closed, while production cutover still
+  requires a separate authorized change window. Nomnom is **manual producer
+  only**; never enable/start its worker.
 - **Minion NFSv4.2 producer-only:** accepted in principle from prior task 043;
   keep `expected_nfs_version: 3` as worker-role guard; producer commands work
   on NFSv4.2 lab queue; do not start worker there or alter mounts/config.
@@ -494,7 +509,12 @@ summaries only in Git if needed):
   stability. Monitor for new restarts/GPU faults during any window.
 - **Rollback compatibility:** disposable-queue rehearsal passed restored 0.9.0
   worker consuming 0.10-created records, and sequential 0.8.1/0.9.0 producer
-  compatibility; concurrent mixed-version producer writers remain forbidden.
+  compatibility. **Rollback to a differing producer version requires
+  preventing concurrent mixed-version writes:** quiesce all Minion and Nomnom
+  producers before replacing versions, keep them quiesced through verification,
+  and resume only after all hosts run their intended restored versions with no
+  old-version writers remaining; concurrent mixed-version producer writers
+  remain forbidden.
 - **Status lock-probe caveat preserved:** routine status probes lock paths with
   `openat(..., O_RDWR|O_CREAT|O_APPEND, 0666)`; existing production lock files
   were unchanged, but running status on a queue missing expected lock files can
@@ -516,8 +536,8 @@ summaries only in Git if needed):
 **Executed locally on Nomnom on 2026-12-15 — PASS.** The delegated local
 OpenCode agent ran §§8.1–8.4 on Nomnom (`nomnom`) using the procedure below;
 sanitized evidence is in `nomnom:BASE/evidence/nomnom-rehearsal/` and the
-host-local baseline in `nomnom:BASE/rollback-nomnom/`. Task 046 moved to
-`review/`; the procedure is retained for reproducibility, and production
+host-local baseline in `nomnom:BASE/rollback-nomnom/`. Task 046 was approved
+and closed; the procedure is retained for reproducibility, and production
 cutover is still **not authorized**. Minion/Aether have no authorized Nomnom SSH
 access, so any re-run must happen locally on Nomnom. Do **not** modify SSH
 configuration/keys, enable/start `local-transcribe-worker.service`, write to

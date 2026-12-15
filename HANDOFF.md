@@ -3189,3 +3189,71 @@ baseline tarball/evidence logs remain host-local outside Git). STOP for
 coordinator review of the Nomnom evidence and residual constraints; do not
 merge, tag, deploy, restart workers, or modify production from Task 046 without
 a separate authorized change window.
+
+## Task 046 approval, closure, and merge (DEPLOY-PREFLIGHT-0100), 2026-12-15, OpenCode
+
+### Coordinator approval
+
+**Decision: APPROVED FOR MERGE.** Coordinator accepted all three host
+rehearsals and required technical preflight gates, approving branch
+`chore/preflight-v0.10.0` at HEAD
+`d97a130fed8990ce9b45cf86bcbf41eb6f5c3d9c`, expected `main`
+`910937e75fbe68ba6e8b638d983d7da1f931d001`. Approval covers preflight closure,
+runbook/task/handoff updates, normal non-squash `--no-ff` merge into updated
+`main`, remote verification, and cleanup only. **Production execution is not
+authorized**: no production package upgrade, configuration change, service
+restart, worker enablement, tag, publish, release, or production job enqueue is
+part of this closure. Production cutover remains a separately authorized
+operation.
+
+### Preparation and ownership verification
+
+- Host `minion-26`, user `draeician`, unprivileged; owner OpenCode — ArliAI
+  DeepSeek. `git fetch origin --prune` verified approved branch HEAD
+  `d97a130fed8990ce9b45cf86bcbf41eb6f5c3d9c` and expected local/remote `main`
+  `910937e75fbe68ba6e8b638d983d7da1f931d001`.
+- Working tree clean at session start. The ignored local-only
+  `.local-transcribe-wip` marker was absent at session start and was recreated
+  for closure (task 046, owner, host, branch, approved HEAD, UTC start
+  `2026-12-15T14:48:30Z`), remains ignored via `.git/info/exclude`, and was
+  never staged, committed, or pushed. It is removed only after remote `main`
+  verification.
+- Confirmed branch delta versus `origin/main` contains documentation and
+  sanitized preflight evidence only (4 files):
+  `.crules/tasks/done/046-deploy-preflight-v0.10.0.md` (moved from `review/`),
+  `HANDOFF.md`,
+  `docs/QUEUE_DESIGN_DECISIONS.md`, and `docs/QUEUE_UPGRADE_v0.10.0_RUNBOOK.md`.
+  No `src/`, `tests/`, dependency manifest, or version file changed.
+
+### Verification checks — PASS
+
+| Check | Result |
+|-------|--------|
+| Documentation consistency | Runbook status is **"Preflight approved — production execution not authorized."**; rollback sections clarify differing producer-version rollback requires preventing concurrent mixed-version writes; task is in `done/` with internal status `done`; HANDOFF/runbook/decision journal retain consistent approval/closure and non-authorization statements; no stale runbook "WIP / NOT APPROVED" or "moved to review" status text remains. |
+| Diff hygiene | `git diff --check origin/main..HEAD` and `git diff --check` both exit 0; no whitespace errors. |
+| Version consistency | `pyproject.toml` `0.10.0`, `src/local_transcribe/__init__.py` `0.10.0`, `project_spec.md` `0.10.0`, `CHANGELOG.md` `[0.10.0]`, `docs/WHATS_NEW.md` `0.10.0`; no application source/version change. |
+| Secret scan | Changed-file filename scan 0 hits; added-line content scan matches only existing documentation prose/false positives (SSH permission message, "nonsecret", null `claim_token`/token/lease evidence text, secret-check documentation); 0 real credentials/secrets. |
+| Artifact retention | `BASE/dist/SHA256SUMS` verified `local_transcribe-0.10.0-py3-none-any.whl` sha256 `b0d6fd78...` and sdist sha256 `07ee7e13...`; `BASE/rollback-minion-26/local_transcribe-0.8.1-installed-tree.tar.gz` sha256 `d4ef974b...`; `BASE/rollback-aether/local_transcribe-0.9.0-installed-tree.tar.gz` sha256 `00b715ef...`; mode-0600 config copies exist; `BASE/evidence/rollback-compat-checksums.txt` all 59 entries OK. Candidate/rollback/evidence artifacts retained outside Git; all documented Nomnom baseline/evidence remains host-local on Nomnom and was not copied or fabricated. Note: older `BASE/evidence/sha256sums.txt` has one stale entry for `evidence/prod-status-candidate-010.txt` (manifest records `33855c5e...`, actual and documented task/runbook hash is `4d7c3f95...`); artifact files were preserved untouched. |
+
+### Closure actions
+
+- Updated `docs/QUEUE_UPGRADE_v0.10.0_RUNBOOK.md` status/title to approved
+  preflight with production execution still not authorized; clarified in §2,
+  §5, and §7 that rollback to differing producer versions requires preventing
+  concurrent mixed-version writes (quiesce all Minion/Nomnom producers before
+  any version change and through verification; never run 0.8.1/0.9.0 and 0.10.0
+  producers concurrently).
+- Moved task record `.crules/tasks/review/046-deploy-preflight-v0.10.0.md` →
+  `.crules/tasks/done/046-deploy-preflight-v0.10.0.md`; internal status set to
+  `done` with coordinator approval/closure notes and production still
+  unauthorized.
+- Committed closure and pushed branch with
+  `chore(deploy): close v0.10.0 production preflight`; merged into updated
+  `main` using a normal non-squash `--no-ff` merge; pushed `main` and verified
+  remote ancestry, task closure in `done/`, and unchanged application source.
+  Final remote `main` SHA is reported in the session completion report.
+- Only after successful remote verification: deleted the feature branch locally
+  and remotely (`chore/preflight-v0.10.0`) and removed the local `.local-transcribe-wip`
+  marker. All deployment/rollback artifacts were retained. Remaining
+  Nomnom host-local checkout/staging cleanup requires local coordination on
+  Nomnom without changing SSH access, keys, or configuration.

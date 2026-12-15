@@ -3,7 +3,7 @@
 | Field | Value |
 |-------|-------|
 | **Task ID** | `DEPLOY-PREFLIGHT-0100` |
-| **Status** | `review` — Nomnom-local §8 rehearsal PASS on 2026-12-15; production cutover not approved/authorized |
+| **Status** | `done` — coordinator approved preflight for merge on 2026-12-15; merged into `main`; production execution not authorized |
 | **Branch** | `chore/preflight-v0.10.0` |
 | **Base** | `origin/main` @ `910937e75fbe68ba6e8b638d983d7da1f931d001` |
 | **Candidate** | `0.10.0` from `910937e75fbe68ba6e8b638d983d7da1f931d001` |
@@ -13,13 +13,14 @@
 | **Claimed** | 2026-12-15 |
 | **Authorization** | Preflight, artifact staging, read-only production inspection, and isolated upgrade/rollback rehearsals only |
 | **Artifact staging root** | `/home/draeician/.local/share/local-transcribe/deploy-artifacts/20261215T0040Z-v0.10.0` (Minion; mirrored subset on Aether and Nomnom) |
-| **Runbook** | `docs/QUEUE_UPGRADE_v0.10.0_RUNBOOK.md` (proposed; **not authorized for execution**) |
+| **Runbook** | `docs/QUEUE_UPGRADE_v0.10.0_RUNBOOK.md` (preflight approved; **production execution not authorized**) |
 | **Decision Journal** | `docs/QUEUE_DESIGN_DECISIONS.md` §28 (historical blocker), §29 (inventory/rollback follow-up), §30 (Nomnom rehearsal PASS) |
 
 ## Verdict
 
-**Preflight is complete and moved to `review/`; production cutover is not
-approved.** Drae supplied the operator-verified Nomnom inventory on 2026-12-15:
+**Preflight is complete, coordinator-approved, and closed; production cutover
+is not approved or authorized.** Drae supplied the operator-verified Nomnom
+inventory on 2026-12-15:
 Nomnom is a **0.9.0 manual producer only**, Python 3.12.3/pipx, ref-cli
 installed, **no running worker**, `local-transcribe-worker.service`
 **disabled**, no active ref-api/refwatch, no transcription timer/cron, NFSv3
@@ -566,17 +567,59 @@ authoritative passing run is `BASE/evidence/nomnom-rehearsal/`.
 | Separate missing-transcript completed execution investigation | not performed / out of scope (observed only; not repaired) |
 | Aether worker restart root cause fix (ROCm/HIP kernel fault/OOM) | not performed / out of scope; read-only history analyzed and documented |
 
+## Coordinator approval and closure (2026-12-15)
+
+**Decision: APPROVED FOR MERGE.** Coordinator approved feature HEAD
+`d97a130fed8990ce9b45cf86bcbf41eb6f5c3d9c` on branch
+`chore/preflight-v0.10.0`, expected `main`
+`910937e75fbe68ba6e8b638d983d7da1f931d001`, with all three host rehearsals and
+required technical preflight gates accepted. Approval covers only preflight
+closure, documentation updates, merging into `main`, remote verification, and
+cleanup. **Production execution remains unauthorized** and requires a separate
+explicitly authorized change window.
+
+Closure actions:
+
+- Fetched `origin`; verified approved branch HEAD and expected `main` before
+  closure edits; local ownership and working tree verified clean apart from
+  the ignored local `.local-transcribe-wip` marker (never tracked/staged).
+- Confirmed the branch contains documentation and sanitized preflight evidence
+  only: `docs/QUEUE_UPGRADE_v0.10.0_RUNBOOK.md`, `docs/QUEUE_DESIGN_DECISIONS.md`,
+  `HANDOFF.md`, and this task record; no `src/`, `tests/`, dependency, or
+  version file changed relative to `main` (`0.10.0` unchanged).
+- Ran documentation consistency, diff hygiene (`git diff --check`), version
+  consistency, and secret checks.
+- Confirmed candidate wheel/sdist/SHA256SUMS, Minion/Aether/Nomnom rollback
+  baselines/evidence, rollback-compatibility evidence, and other deployment
+  artifacts remain retained (Nomnom baseline/evidence host-local on Nomnom;
+  no SSH configuration/keys changed).
+- Updated `docs/QUEUE_UPGRADE_v0.10.0_RUNBOOK.md` status to **"Preflight
+  approved — production execution not authorized."** and clarified that
+  rollback to differing producer versions requires preventing concurrent
+  mixed-version writes (quiesce all Minion and Nomnom producers before any
+  version change and through verification).
+- Moved this task record from `.crules/tasks/review/` to `.crules/tasks/done/`
+  with internal status `done`; appended approval/closure evidence to
+  `HANDOFF.md`.
+- Committed and pushed with `chore(deploy): close v0.10.0 production preflight`;
+  merged into updated `main` with a normal non-squash `--no-ff` merge; verified
+  remote ancestry, task closure, and unchanged application source; then
+  removed the feature branch locally/remotely and the task WIP marker. Nomnom
+  host-local checkout cleanup coordination remains without changing SSH access.
+
 ## Next action
 
-1. Coordinator verifies the Nomnom-local §8 sanitized evidence and reviews
-   residual constraints (Nomnom manual-producer quiescence, standardized
-   `queue.max_workers: 2` proposal, Minion NFSv4.2 producer-only, Aether
-   historical ROCm/OOM restart risk, 0.8.1 `lt status` compatibility write
-   hazard, rollback semantics, stale queue metadata).
-2. Only after explicit authorization for a production change window, execute
-   the checkpoints in `docs/QUEUE_UPGRADE_v0.10.0_RUNBOOK.md`; do not merge,
-   tag, deploy, restart workers, modify production, or move Task 046 out of
-   `review/` until coordinator approval is recorded.
+1. Production cutover is **not authorized** by this closure. Only after a
+   separate explicit production change-window authorization, execute the
+   checkpoints in `docs/QUEUE_UPGRADE_v0.10.0_RUNBOOK.md` while preserving all
+   retained deployment/rollback artifacts and the residual constraints
+   (Nomnom manual-producer quiescence, `queue.max_workers: 2` proposal, Minion
+   NFSv4.2 producer-only, Aether historical ROCm/OOM restart risk, 0.8.1 `lt
+   status` compatibility write hazard, mixed-version writer prohibition, stale
+   queue metadata).
+2. Do not tag, publish, upgrade production packages, modify configuration,
+   restart services, enable workers, or enqueue production jobs from this
+   task.
 
 ## Coder Notes (2026-12-15 Nomnom-local rehearsal)
 
