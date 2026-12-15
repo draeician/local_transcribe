@@ -3475,3 +3475,87 @@ retained. Staged candidate wheel:
   checkpoint; then Phase 3 Aether upgrade and the authorized controlled
   end-to-end transcription test only under separate explicit instructions.
   **STOP for coordinator review.**
+
+## Task 047 / DEPLOY-0100 — Aether cutover acceptance failure and rollback (ABORT), 2026-12-15, OpenCode
+
+### Aether upgrade/worker restore — PASS
+
+Fresh entry gate passed at `2026-12-15T16:40:13Z`; worker stopped cleanly and
+upgraded with the exact offline wheel command (exit 0) to 0.10.0 with baseline
+52/52 intact, pinned wheel `b0d6fd78...`, ROCm unchanged (`ctranslate2 4.8.3`,
+ROCm `7.13.0a20260515`, libhsa `97fbbeda...`), config `e4d37bcd...` unchanged,
+and isolated disposable-queue GPU smoke PASS (`amd-rocm`, one GPU, non-empty
+transcript, no CPU fallback, no new ROCm/HIP/ABRT/OOM errors). Production
+worker was restored at 16:49:26 with original unit/args, PID 4193014, shared
+`worker.lock` + exclusive `slot-0.lock`, state `aether-4193014` slot 0 current
+null; five default status runs were 436–555 ms with `Worker cap: 2`,
+`Active workers: 1/2`, stderr empty, and no compat write. Minion `ref-api`
+resumed at 16:52:55 PID 1737423, `/health` OK, env/config unchanged, ref-api
+venv still has no `local_transcribe` import.
+
+### Production end-to-end test — FAIL (empty transcript)
+
+Exactly one authorized test was submitted through Minion ref-api producer path
+at `2026-12-15T17:03:25Z` (`POST /urls`, HTTP 200, status `added`, execution
+`3ae4d3b8-f5c4-4ba5-9f6f-cfb72b1f006f`, source
+`https://www.youtube.com/watch?v=ScMzIvxBSi4`). Reservation
+`keys/youtube__ScMzIvxBSi4.json` was created at 17:03:32 after confirming no
+existing reservation/queue/transcript/reference entry. The Aether 0.10 worker
+downloaded 94.32 s audio (754,172 bytes) and attempted the job three times
+automatically; all attempts failed transcript publish validation with
+`TranscriptPublishError: 'transcript' is empty` (`transcription_failed`,
+terminal `failed/3ae4d3b8-f5c4-4ba5-9f6f-cfb72b1f006f.json`, attempts 3/3,
+no output transcript). The audio was not digitally silent (`mean_volume
+-15.9 dB`) but contained no transcribed speech. No GPU/ROCm/OOM/ABRT error or
+worker restart occurred (`NRestarts=0`). Acceptance therefore failed: no
+successful record/transcript. The single test job's automatic retries and
+terminal failed record were preserved; `references.md` keeps the queued
+placeholder row; failed count is 259. No manual delete/purge/retry/repair or
+record edit was done.
+
+### Rollback — Aether/Minion complete; Nomnom local rollback pending
+
+Evidence: `BASE/evidence/rollback-20261215T1711Z/` on Minion (and Aether
+`verify-0.9.0-rollback.stdout` copy under its rollback evidence).
+
+- Minion `ref-api` stopped at 17:11:07 (inactive/dead, MainPID 0); `refwatch`
+  remains active PID 2176; Nomnom manual producer suspension remains in force
+  (no SSH/config change). Aether worker stopped cleanly at 17:11:10
+  (inactive/dead, no lock holders; lock files preserved).
+- **Aether restored:** captured 0.9.0 tree (`00b715ef...`) extracted, baseline
+  52/52 OK, pipx metadata `169dc7b2...` restored; CLI/metadata 0.9.0; full
+  freeze matches baseline; config `e4d37bcd...`, ROCm/libhsa unchanged.
+  Restored 0.9.0 worker active/enabled since 17:13:13 PID 1683 with shared
+  `worker.lock` + exclusive `slot-0.lock`, state `aether-1683` slot 0 current
+  null; isolated restored-0.9 GPU smoke PASS (`gpu_runtime_ok=true`,
+  `gpu_backend=amd-rocm`, non-empty transcript, empty stderr); journal clean.
+  `batch_status.json` unchanged.
+- **Minion restored:** captured 0.8.1 tree (`d4ef974b...`) extracted, baseline
+  51/51 OK, pipx metadata `6d2bd194...` restored, CLI/metadata 0.8.1, full
+  freeze matches baseline; original config restored from protected rollback
+  copy (`bc415d3a...`, mode 664, size 150; the authorized cutover
+  `max_workers` change was removed as part of rollback; the pre-rollback 0.10
+  config is preserved outside Git under rollback evidence). NFSv4.2 mount unchanged;
+  `ref-api` remains stopped; no worker unit; no 0.8.1/0.9.0 `lt status` run on
+  production; queue failed test record (`e30a56f8...`), reservation
+  (`a703b4cf...`), lock files, counts, and `batch_status.json`
+  (`d9151de1...`) unchanged.
+- **Nomnom pending local rollback:** still 0.10.0 with manual producers
+  suspended and worker disabled; remote restore is forbidden/unavailable from
+  Minion. Local operator must apply runbook §5 step 6 using host-local
+  `nomnom:BASE/rollback-nomnom/` artifacts (0.9.0 tree tarball
+  `a131dd5e...`, baseline 96 entries, pipx metadata, protected config
+  `f5823f6c...`), verify worker disabled/inactive and config/NFS/queue
+  invariants, and keep producers quiesced. Per runbook step 7 do not resume
+  Minion `ref-api` or Nomnom manual producers until all three hosts are
+  restored to intended versions. Do not repair/purge/retry the failed test
+  record without separate authorization.
+
+### Files changed and STOP
+
+Updated `.crules/tasks/wip/047-deploy-v0.10.0.md`, `HANDOFF.md`, and
+`docs/QUEUE_DESIGN_DECISIONS.md` with the abort/rollback record; no `src/`,
+`tests/`, dependency manifest, tag, publication, merge, system ROCm/NFS change,
+or unrelated config change. Branch `chore/deploy-v0.10.0` retains the local-only
+ignored `.local-transcribe-wip` marker. **STOP for coordinator review and
+Nomnom-local rollback coordination.**

@@ -976,3 +976,69 @@ historical Aether ROCm/OOM restart risk, 0.8.1 status compatibility-write
 hazard, rollback semantics, stale queue metadata). Production remains 0.9.0 on
 Nomnom/Aether and 0.8.1 on Minion; cutover still requires a separate authorized
 change window before any production execution.
+
+## 31. Task 047 v0.10.0 production cutover acceptance failure and rollback (DEPLOY-0100, 2026-12-15)
+
+**Decision.** Treat the failed production end-to-end acceptance test as a
+cutover abort trigger under the authorized failure procedure, preserve all
+evidence and queue records, quiesce producers, and roll back restored hosts
+using captured trees. Aether and Minion rollback checks passed; Nomnom remains
+at 0.10.0 with manual producers suspended and requires local operator rollback
+before any producer resume. Task remains in `wip/`; no merge, tag,
+publication, or application code change occurred.
+
+**Aether upgrade/smoke and production test.** Aether entry gate passed
+`2026-12-15T16:40:13Z`; exact offline 0.10.0 wheel upgrade succeeded with
+baseline 52/52, pinned wheel `b0d6fd78...`, ROCm pinned packages/libhsa intact,
+config `e4d37bcd...`, and isolated disposable-queue GPU smoke PASS
+(`amd-rocm`, one GPU, non-empty transcript, no CPU fallback, clean stderr/
+journal). Production worker restored 16:49:26 PID 4193014 slot 0; five timed
+default status runs 436–555 ms, `Worker cap: 2`, `Active workers: 1/2`, no
+compat write; Minion `ref-api` resumed 16:52:55 PID 1737423 `/health` OK with
+unchanged environment/config.
+
+Exactly one authorized production test was submitted via Minion ref-api
+`POST /urls` at 17:03:25Z: `youtube:ScMzIvxBSi4` (HTTP 200, status `added`,
+execution `3ae4d3b8-f5c4-4ba5-9f6f-cfb72b1f006f`). Pre-submission checks found
+no reservation, queue record, transcript, reference, or show-notes job for
+that source. Reservation `keys/youtube__ScMzIvxBSi4.json` was created
+17:03:32. The Aether 0.10 worker downloaded 94.32 s audio (754,172 bytes) and
+automatically attempted transcription three times; every attempt failed
+publish validation with `TranscriptPublishError: 'transcript' is empty`
+(terminal `failed/3ae4d3b8-f5c4-4ba5-9f6f-cfb72b1f006f.json`, attempts 3/3,
+`transcription_failed`, no output transcript). Audio was non-silent by level
+(`mean_volume -15.9 dB`) but yielded no transcribed speech. No GPU/ROCm/OOM/
+ABRT error or restart occurred (`NRestarts=0`). Acceptance failed because no
+successful non-empty record/transcript was produced; the single job's automatic
+retries and terminal failed record were preserved, `references.md` retains the
+queued placeholder row, and failed queue count is 259. No manual delete,
+purge, retry, repair, or record edit was done.
+
+**Rollback evidence and result.** Quiesced Minion `ref-api` at 17:11:07
+(inactive/dead; `refwatch` active PID 2176; Nomnom manual freeze remains) and
+stopped Aether worker cleanly at 17:11:10 (no lock holders, lock files
+preserved). Aether restored from captured 0.9.0 tree (`00b715ef...`), baseline
+52/52 OK, metadata `169dc7b2...`, CLI/metadata 0.9.0, full freeze matches
+baseline, config `e4d37bcd...` and ROCm/libhsa unchanged; restored 0.9.0 worker
+active PID 1683 at 17:13:13 with expected shared/slot-0 locks, state
+`aether-1683` slot 0 current null; isolated restored-0.9 GPU smoke PASS
+(`gpu_runtime_ok=true`, `gpu_backend=amd-rocm`, non-empty transcript, empty
+stderr, clean journal). Minion restored from captured 0.8.1 tree
+(`d4ef974b...`), baseline 51/51 OK, metadata `6d2bd194...`, CLI/metadata
+0.8.1, full freeze matches baseline; original config restored from protected
+rollback copy (`bc415d3a...`, size 150/mode 664; 0.10 config `5cff2b4d...`
+preserved outside Git as pre-rollback evidence); NFSv4.2 unchanged; `ref-api`
+remains stopped; no 0.8.1/0.9.0 status run on production. Queue UUID/counts,
+failed test record (`e30a56f8...`), reservation (`a703b4cf...`), lock files,
+and `batch_status.json` (`d9151de1...`) preserved unchanged. Evidence:
+`BASE/evidence/cutover-20261215T1639Z/` and
+`BASE/evidence/rollback-20261215T1711Z/`.
+
+**Nomnom and next action.** Nomnom remains 0.10.0 with manual producers
+suspended and worker disabled; remote Nomnom/SSH changes remain forbidden.
+Local operator must execute runbook §5 step 6 using host-local
+`nomnom:BASE/rollback-nomnom/` artifacts and verify invariants, keeping
+producers quiesced. Minion `ref-api` and Nomnom manual producers must not
+resume until all three hosts are restored to intended versions (runbook step
+7). Do not retry/repair/purge the failed production record without separate
+authorization. STOP for coordinator review.
