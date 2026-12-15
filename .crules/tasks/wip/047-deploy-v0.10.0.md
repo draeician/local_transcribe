@@ -3,7 +3,7 @@
 | Field | Value |
 |-------|-------|
 | **Task ID** | `DEPLOY-0100` |
-| **Status** | `wip` — cutover aborted after failed acceptance test; all three hosts restored to original versions; rollback recovery verified and production availability restored (recovery checkpoint; STOP for coordinator review) |
+| **Status** | `wip` — cutover aborted after failed acceptance test; all three hosts restored to original versions; rollback recovery verified and production availability restored; failure investigation classified as `Unsuitable test source` with no 0.10.0 regression (STOP for coordinator review) |
 | **Branch** | `chore/deploy-v0.10.0` |
 | **Base / Expected main** | `06a6f8786ec2326b5b00261f853d16848d64c82c` |
 | **Candidate source** | `910937e75fbe68ba6e8b638d983d7da1f931d001` |
@@ -605,4 +605,133 @@ dependency manifest, tag, publication, merge, system ROCm/NFS change, or
 unrelated config change was made; rollback and recovery artifacts remain
 preserved. Branch `chore/deploy-v0.10.0` records this recovery checkpoint; task
 remains in `wip/` with local-only ignored `.local-transcribe-wip` retained.
+**STOP for coordinator review.**
+
+## Failure investigation — `Unsuitable test source` (2026-12-15)
+
+Investigation of the sole failed acceptance job `youtube:ScMzIvxBSi4`
+(execution `3ae4d3b8-f5c4-4ba5-9f6f-cfb72b1f006f`) is complete. **Classification:
+`Unsuitable test source`.** The failure was **not** a 0.10.0 regression and not a
+shared transcription limitation affecting normal speech: the downloaded source
+audio contains no intelligible human speech, and both isolated 0.9.0 and 0.10.0
+installations behaved identically on the failed audio and on a controlled
+spoken-word fixture.
+
+Evidence root (outside Git):
+`BASE/evidence/investigation-20261215T1919Z/`, where `BASE` is the deploy
+artifact root above. The investigation used only isolated venvs, local model
+copies, scratch files under `/tmp/opencode`, and disposable NFSv3-locked queues
+under `/opt/md1/git/tmp/local-transcribe-queue-lab/`; all disposable queues were
+removed after evidence capture. No production package change, service restart,
+queue write, retry, repair, code change, or additional production test was
+performed. The preserved production failed record
+(`failed/3ae4d3b8-f5c4-4ba5-9f6f-cfb72b1f006f.json`, sha256 `e30a56f8...`) and
+reservation (`keys/youtube__ScMzIvxBSi4.json`, sha256 `a703b4cf...`) remained
+unchanged (rechecked `2026-12-15T19:50:26Z`).
+
+### Source forensics
+
+- Original failed audio was retained read-only on Aether at
+  `/home/draeician/.cache/local-transcribe/jobs/3ae4d3b8-f5c4-4ba5-9f6f-cfb72b1f006f/ScMzIvxBSi4.mp3`
+  (mode 664, 754,172 bytes, mtime `2026-12-15 17:03:44Z`), copied to the
+  evidence `audio/` directory: sha256
+  `8c7341660a8f1e7ecc1fed325c4b61597155ef1e748e8a7a746fa299d03b3904`.
+  `av` reports mp3float, 48 kHz, 2 channels, 94.285 s decoded; hash matches the
+  Aether provenance record.
+- Source metadata
+  `/home/draeician/references/enrichment/youtube/videos/ScMzIvxBSi4.json`
+  names the video **`Placeholder Video`** by `BenMarquezTX`, describes a
+  placeholder made with Final Cut Pro X for website mockups, and tags it
+  placeholder/lipsum/lorem/ipsum/blobs/orange/apple/final/cut/studio/pro/10/
+  web/design/development/dummy (duration 95 s).
+- Signal analysis of the exact MP3: RMS `-13.55 dBFS`, peak `+1.22 dBFS`;
+  spectral centroid median `52.9 Hz`; speech-band (300–3400 Hz) energy ratio
+  median `0.0087`; spectral-flatness median `0.0`; zero-crossing-rate median
+  `0.01`. The file is loud continuous low-frequency placeholder audio, not
+  speech; loudness alone is not speech.
+- Silero VAD run through faster-whisper returned
+  `duration_after_vad = 0.0` of `94.284625 s` on both 0.9.0 and 0.10.0.
+- Independent Whisper probes on the exact bytes: `tiny` with VAD true returned
+  no segments; `tiny` with VAD false returned no segments (both versions);
+  `medium` with VAD false returned only one low-confidence hallucination
+  `" Thank you."` at 90–92 s (`avg_logprob -0.9638`,
+  `no_speech_prob 0.8688`) identically in both versions. `medium` with default
+  VAD true returned zero segments and empty transcript in both versions.
+
+### Source review 0.9.0 → 0.10.0
+
+Diff `42d12b2..910937e` touches only `__init__.py`, `cli.py`,
+`queue_reporting.py`, `transcript_publish.py`, `worker_slots.py`, and
+`pyproject.toml`. `transcript_publish.py` changes only the canonical filename
+helper (`transcript_filename`); `worker_slots.py` only adds
+`processing_owner_fallback`. No changes to download, decode, VAD, model
+selection, transcription, or job options. The 0.9.0 installed tree matches
+`42d12b2` (44/44) and the 0.10.0 wheel matches `910937e`; isolated comparison
+runtimes copied the same Minion dependency base (Python 3.14.4,
+`ctranslate2 4.8.5` CPU, `faster_whisper 1.2.1`) and swapped only the exact
+0.9.0 tree from the rollback tarball vs the 0.10.0 wheel. Identical medium
+model files were used (`model.bin` content sha256
+`9b45e1009dcc4ab601eff815b61d80e60ce3fd8c74c1a14f4a282258286b51ae`), along
+with identical tiny model files. Both versions ran CPU `int8`, automatic
+language, `beam_size=5`, VAD true by default, on identical audio bytes.
+
+### Isolated direct-transcription comparison
+
+Every `0.9.0` vs `0.10.0` pair produced byte-for-byte equivalent transcript
+outcomes and metadata:
+
+| Audio | Settings | 0.9.0 | 0.10.0 |
+|-------|----------|-------|--------|
+| `ScMzIvxBSi4.mp3` | medium, CPU int8, auto language, VAD true | 0 segments, `""` (VAD duration 0.0 s) | identical |
+| `ScMzIvxBSi4.mp3` | medium, CPU int8, auto language, VAD false | 1 segment `" Thank you."` at 90–92 s, no_speech_prob 0.8688, avg_logprob -0.9638 | identical |
+| `ScMzIvxBSi4.mp3` | tiny, CPU int8, auto language, VAD true/false | 0 segments, `""` | identical |
+| `known_speech.wav` | medium, CPU int8, auto language, VAD true | exact expected sentence | identical |
+| prior `speech.wav` | medium, CPU int8, auto language, VAD true | `"This is a local transcription rehearsal on ether using the ROCM build of CTRA and SLAT2."` | identical |
+
+The failed source's metadata independently confirms placeholder/non-speech
+content. The controlled fixture was newly generated in an isolated Aether
+temp directory using `/usr/bin/ffmpeg` lavfi `flite` filter (libflite voice
+`rms`), 16 kHz mono pcm_s16le; its exact scripted text was:
+
+`The quick brown fox jumps over the lazy dog. This is a clear speech sample for transcription testing.`
+
+Fixture provenance is recorded in
+`logs/known-speech-fixture-provenance.txt`; audio sha256
+`0cadccb471a6d331319f11de8fcc746d817091ab58a534c6aef901d159790bfc`, 7.01 s.
+Both versions transcribed it exactly, confirming speech recognition and
+publication are functional in both versions. (The prior `speech.wav` fixture,
+sha256 `78b2c88f...`, also transcribed identically in both versions; its exact
+spoken wording was not independently verified, so the new flite fixture serves
+as the verified known-text control.)
+
+### Disposable worker-path reproduction
+
+On Minion, two disposable NFSv3 queues per version (configured with
+`expected_uuid`, NFSv3 server/export validation, `max_workers: 1`, isolated
+HOME/XDG dirs) were exercised through `lt queue init`, `lt transcribe --no-wait
+--model <medium> --device cpu --compute-type int8`, and `lt worker run --once`.
+All queues were unique to the investigation, removed after evidence capture,
+and never touched production. Results:
+
+| Version | Case | Worker/publish result |
+|---------|------|-----------------------|
+| 0.9.0 | `known_speech.wav` | `completed`, 1/3 attempts, transcript matches expected sentence exactly |
+| 0.10.0 | `known_speech.wav` | `completed`, 1/3 attempts, identical transcript/output |
+| 0.9.0 | `ScMzIvxBSi4.mp3` | `retry` 1/3, `transcription_failed`: `'transcript' is empty`; no output published |
+| 0.10.0 | `ScMzIvxBSi4.mp3` | `retry` 1/3, `transcription_failed`: `'transcript' is empty`; no output published |
+
+The worker trace showed `TranscriptPublishError("'transcript' is empty")` in
+both versions (`transcript_publish.py` line 50 in 0.9.0, line 59 in 0.10.0),
+matching the preserved production failure. This establishes the production
+failure is the expected consequence of feeding non-speech placeholder audio
+into a transcription job with empty-transcript publish validation, not a
+0.10.0 regression or shared inability to transcribe speech.
+
+### Investigation STOP boundary
+
+Task 047 remains in `wip/` with the local-only ignored `.local-transcribe-wip`
+marker retained; no production state was intentionally changed by the
+investigation beyond normal restored production traffic. Evidence (audio
+copies, hashes, probe JSON, scripts, disposable queue copies/logs, invariant
+checks) remains outside Git under `BASE/evidence/investigation-20261215T1919Z/`.
 **STOP for coordinator review.**

@@ -1092,3 +1092,53 @@ PID 1683 and expected locks were present; no new ROCm/GPU errors or additional
 workers appeared. Production availability is restored at original versions
 (Minion 0.8.1, Aether 0.9.0, Nomnom 0.9.0 per accepted rollback checkpoint);
 the record remains in `wip/` for coordinator review and STOP.
+
+## 33. Task 047 failed test-source investigation (DEPLOY-0100, 2026-12-15)
+
+**Decision and classification.** The failed acceptance job
+`youtube:ScMzIvxBSi4` (execution `3ae4d3b8-f5c4-4ba5-9f6f-cfb72b1f006f`) is
+classified **`Unsuitable test source`**. The downloaded audio is non-speech
+placeholder audio, and isolated 0.9.0 and 0.10.0 behaved identically on the
+failed source and a verified spoken-word fixture. There is no 0.10.0
+regression and no shared transcription limitation for normal speech. Task 047
+remains in `wip/`; no production package, service, queue, retry, repair,
+application-code, or additional production-test action was taken by this
+investigation. Preserved failed record (`e30a56f8...`) and reservation
+(`a703b4cf...`) were unchanged at `2026-12-15T19:50:26Z`.
+
+**Evidence and findings.** Evidence root outside Git:
+`BASE/evidence/investigation-20261215T1919Z/`. Original retained Aether audio
+`ScMzIvxBSi4.mp3` (mp3float 48 kHz stereo, 754,172 bytes, 94.285 s) sha256
+`8c7341660a8f1e7ecc1fed325c4b61597155ef1e748e8a7a746fa299d03b3904` matches
+source metadata describing a `Placeholder Video` made with Final Cut Pro X for
+website mockups (placeholder/lipsum/lorem tags). Signal analysis: RMS -13.55
+dBFS, spectral centroid median 52.9 Hz, 300–3400 Hz energy ratio median
+0.0087; Silero VAD measured `duration_after_vad = 0.0 s` of 94.285 s in both
+versions. Source diff `42d12b2..910937e` changed only `__init__.py`, `cli.py`,
+`queue_reporting.py`, `transcript_publish.py` (canonical filename helper only),
+`worker_slots.py` (`processing_owner_fallback` only), and `pyproject.toml`;
+no download, decode, VAD, model-selection, transcription, or job-option code
+changed. Isolated `v090` (0.9.0 tree from rollback tarball) and `v010` (0.10.0
+wheel) venvs used the same Minion dependency base (Python 3.14.4,
+`ctranslate2 4.8.5`, `faster_whisper 1.2.1`), identical medium model
+(`model.bin` sha256 `9b45e100...`), CPU `int8`, automatic language,
+`beam_size=5`, default VAD true, and identical audio bytes.
+
+**Direct and worker comparison.** Medium/default VAD true returned zero
+segments and empty transcript on the failed MP3 in both versions; VAD false
+returned only the same low-confidence `" Thank you."` hallucination at 90–92 s
+(`no_speech_prob 0.8688`, `avg_logprob -0.9638`) in both; tiny with VAD
+true/false returned zero segments in both. A new ffmpeg `flite` voice `rms`
+fixture `known_speech.wav` (16 kHz mono pcm_s16le, 7.01 s, sha256
+`0cadccb471a6d331319f11de8fcc746d817091ab58a534c6aef901d159790bfc`) with
+expected text `The quick brown fox jumps over the lazy dog. This is a clear
+speech sample for transcription testing.` was transcribed exactly by both
+versions; prior `speech.wav` (`78b2c88f...`) also produced identical output in
+both. Disposable NFSv3 worker queues (removed after evidence capture) completed
+`known_speech.wav` in 1/3 attempts with the exact transcript in both versions,
+while `ScMzIvxBSi4.mp3` entered retry 1/3 with
+`transcription_failed: 'transcript' is empty` and no published output in both,
+reproducing the production `TranscriptPublishError` traceback. The production
+test selected an unsuitable placeholder source; v0.10.0 behavior matches
+v0.9.0 and the deployment remains aborted/unsuccessful and rolled back. STOP
+for coordinator review.

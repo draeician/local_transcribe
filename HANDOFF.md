@@ -3754,3 +3754,71 @@ remains `wip`), `HANDOFF.md` (this section), and
 dependency manifest, version file, runbook, config, tarball, or log artifact was
 committed. Branch `chore/deploy-v0.10.0` retains the local-only ignored
 `.local-transcribe-wip` marker. **STOP for coordinator review.**
+
+## Task 047 / DEPLOY-0100 — Failed test-source investigation, 2026-12-15, OpenCode
+
+Investigated the sole failed acceptance job `youtube:ScMzIvxBSi4` (execution
+`3ae4d3b8-f5c4-4ba5-9f6f-cfb72b1f006f`) to distinguish unsuitable source audio,
+a shared transcription limitation, and a 0.10.0 regression. **Classification:
+`Unsuitable test source`.** The downloaded audio is non-speech placeholder
+audio; both isolated 0.9.0 and 0.10.0 behaved identically on the failed audio
+and on a verified spoken-word control, and no 0.10.0 regression was found.
+Task 047 remains in `wip/`. No production package, service, queue, retry,
+repair, or application code change was made, and no additional production test
+was submitted. Production failed record (`e30a56f8...`) and reservation
+(`a703b4cf...`) were rechecked unchanged at `2026-12-15T19:50:26Z`.
+
+Evidence root (outside Git):
+`BASE/evidence/investigation-20261215T1919Z/` (`BASE` as above), including
+source provenance/hashes, copied audio for analysis, signal/VAD statistics,
+isolated probe JSON/scripts/logs, verified fixture provenance, worker-case
+queue copies/logs, and final production invariant checks. The original failed
+audio on Aether is mp3float 48 kHz stereo, 754,172 bytes, decoded 94.285 s,
+sha256 `8c7341660a8f1e7ecc1fed325c4b61597155ef1e748e8a7a746fa299d03b3904`.
+Source metadata identifies it as `Placeholder Video` by `BenMarquezTX`, made
+with Final Cut Pro X for website mockups with placeholder/lipsum/lorem tags.
+Signal analysis showed continuous loud low-frequency audio (RMS -13.55 dBFS,
+spectral centroid median 52.9 Hz, 300–3400 Hz energy ratio median 0.0087),
+and faster-whisper Silero VAD measured `duration_after_vad = 0.0 s` of 94.285 s
+on both versions.
+
+Source review `42d12b2..910937e` found only `__init__.py`, `cli.py`,
+`queue_reporting.py`, `transcript_publish.py` (filename helper only),
+`worker_slots.py` (`processing_owner_fallback` only), and `pyproject.toml`
+changed; no download, decode, VAD, model selection, transcription, or job
+option change. Isolated `v090` and `v010` venvs copied the same Minion runtime
+(Python 3.14.4, `ctranslate2 4.8.5`, `faster_whisper 1.2.1`) and installed the
+exact 0.9.0 tree vs 0.10.0 wheel; both used the same local medium model
+(`model.bin` sha256 `9b45e100...`), CPU `int8`, automatic language,
+`beam_size=5`, VAD true by default, and identical audio bytes.
+
+Direct probes: with medium model/default VAD true, failed audio produced zero
+segments and `""` in both versions (VAD duration 0.0 s); with VAD false both
+versions returned only the same low-confidence hallucination `" Thank you."`
+at 90–92 s (`no_speech_prob 0.8688`, `avg_logprob -0.9638`); tiny with VAD
+true/false produced zero segments in both. A new verified fixture
+`known_speech.wav` (ffmpeg `flite` voice `rms`, 16 kHz mono pcm_s16le, 7.01 s,
+sha256 `0cadccb471a6d331319f11de8fcc746d817091ab58a534c6aef901d159790bfc`)
+with expected text `The quick brown fox jumps over the lazy dog. This is a
+clear speech sample for transcription testing.` was transcribed exactly by
+both versions. Prior `speech.wav` (`78b2c88f...`) also transcribed identically
+in both versions.
+
+Disposable worker-path reproduction on isolated NFSv3 queues (unique under
+`/opt/md1/git/tmp/local-transcribe-queue-lab/`, removed after capture):
+`known_speech.wav` completed 1/3 attempts with the exact expected transcript
+in both 0.9.0 and 0.10.0; `ScMzIvxBSi4.mp3` entered retry 1/3 with
+`transcription_failed: 'transcript' is empty` and no output publication in
+both versions, with the same `TranscriptPublishError` traceback matching
+production. Conclusion: the production acceptance test selected an unsuitable
+non-speech placeholder source; 0.10.0 transcription/publication behaved the
+same as 0.9.0 and no regression exists.
+
+### Files changed and STOP
+
+Updated `.crules/tasks/wip/047-deploy-v0.10.0.md` (status remains `wip`),
+`HANDOFF.md` (this section), and `docs/QUEUE_DESIGN_DECISIONS.md` (Decision
+Journal record). No `src/`, `tests/`, dependency manifest, version file,
+runbook, raw audio, config, tarball, raw log, or secret artifact was committed.
+Branch `chore/deploy-v0.10.0` retains the local-only ignored
+`.local-transcribe-wip` marker. **STOP for coordinator review.**
