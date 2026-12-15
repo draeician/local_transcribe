@@ -3,7 +3,7 @@
 | Field | Value |
 |-------|-------|
 | **Task ID** | `DEPLOY-0100` |
-| **Status** | `wip` — cutover aborted after failed acceptance test; all three hosts restored to original versions; rollback recovery verified and production availability restored; failure investigation classified as `Unsuitable test source` with no 0.10.0 regression (STOP for coordinator review) |
+| **Status** | `wip` — cutover aborted after failed acceptance test; all three hosts restored to original versions; rollback recovery verified and production availability restored; failure investigation classified as `Unsuitable test audio` with no 0.10.0 regression (STOP for coordinator review) |
 | **Branch** | `chore/deploy-v0.10.0` |
 | **Base / Expected main** | `06a6f8786ec2326b5b00261f853d16848d64c82c` |
 | **Candidate source** | `910937e75fbe68ba6e8b638d983d7da1f931d001` |
@@ -607,11 +607,11 @@ preserved. Branch `chore/deploy-v0.10.0` records this recovery checkpoint; task
 remains in `wip/` with local-only ignored `.local-transcribe-wip` retained.
 **STOP for coordinator review.**
 
-## Failure investigation — `Unsuitable test source` (2026-12-15)
+## Failure investigation — `Unsuitable test audio` (2026-12-15)
 
 Investigation of the sole failed acceptance job `youtube:ScMzIvxBSi4`
 (execution `3ae4d3b8-f5c4-4ba5-9f6f-cfb72b1f006f`) is complete. **Classification:
-`Unsuitable test source`.** The failure was **not** a 0.10.0 regression and not a
+`Unsuitable test audio`.** The failure was **not** a 0.10.0 regression and not a
 shared transcription limitation affecting normal speech: the downloaded source
 audio contains no intelligible human speech, and both isolated 0.9.0 and 0.10.0
 installations behaved identically on the failed audio and on a controlled

@@ -3760,7 +3760,7 @@ committed. Branch `chore/deploy-v0.10.0` retains the local-only ignored
 Investigated the sole failed acceptance job `youtube:ScMzIvxBSi4` (execution
 `3ae4d3b8-f5c4-4ba5-9f6f-cfb72b1f006f`) to distinguish unsuitable source audio,
 a shared transcription limitation, and a 0.10.0 regression. **Classification:
-`Unsuitable test source`.** The downloaded audio is non-speech placeholder
+`Unsuitable test audio`.** The downloaded audio is non-speech placeholder
 audio; both isolated 0.9.0 and 0.10.0 behaved identically on the failed audio
 and on a verified spoken-word control, and no 0.10.0 regression was found.
 Task 047 remains in `wip/`. No production package, service, queue, retry,

@@ -1097,7 +1097,7 @@ the record remains in `wip/` for coordinator review and STOP.
 
 **Decision and classification.** The failed acceptance job
 `youtube:ScMzIvxBSi4` (execution `3ae4d3b8-f5c4-4ba5-9f6f-cfb72b1f006f`) is
-classified **`Unsuitable test source`**. The downloaded audio is non-speech
+classified **`Unsuitable test audio`**. The downloaded audio is non-speech
 placeholder audio, and isolated 0.9.0 and 0.10.0 behaved identically on the
 failed source and a verified spoken-word fixture. There is no 0.10.0
 regression and no shared transcription limitation for normal speech. Task 047
