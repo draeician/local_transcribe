@@ -3,7 +3,7 @@
 | Field | Value |
 |-------|-------|
 | **Task ID** | `DEPLOY-PREFLIGHT-0100` |
-| **Status** | `wip` — **BLOCKED** (Nomnom state unverified; cutover not approved) |
+| **Status** | `wip` — Nomnom inventory accepted; Nomnom-local rehearsal prepared but not executed; cutover not approved |
 | **Branch** | `chore/preflight-v0.10.0` |
 | **Base** | `origin/main` @ `910937e75fbe68ba6e8b638d983d7da1f931d001` |
 | **Candidate** | `0.10.0` from `910937e75fbe68ba6e8b638d983d7da1f931d001` |
@@ -13,40 +13,46 @@
 | **Claimed** | 2026-12-15 |
 | **Authorization** | Preflight, artifact staging, read-only production inspection, and isolated upgrade/rollback rehearsals only |
 | **Artifact staging root** | `/home/draeician/.local/share/local-transcribe/deploy-artifacts/20261215T0040Z-v0.10.0` (Minion; mirrored subset on Aether) |
-| **Runbook** | `docs/QUEUE_UPGRADE_v0.10.0_RUNBOOK.md` (proposed; **not authorized for execution while blocked**) |
-| **Decision Journal** | `docs/QUEUE_DESIGN_DECISIONS.md` §28 |
+| **Runbook** | `docs/QUEUE_UPGRADE_v0.10.0_RUNBOOK.md` (proposed; **not authorized for execution**) |
+| **Decision Journal** | `docs/QUEUE_DESIGN_DECISIONS.md` §28 (historical blocker), §29 (follow-up) |
 
 ## Verdict
 
-**Preflight is BLOCKED for production cutover.** All executable technical gates
-that could be run without touching production passed, but the required
-three-host discovery cannot verify **Nomnom** because SSH authentication is
-denied from both Minion and Aether. Nomnom's current `lt` installation, worker,
-queue-producer status, configuration, lock state, and compatibility consumers
-are unknown. The stale production `slot-1.lock` metadata claims a Nomnom PID
-from 2026-11-20, so Nomnom cannot be assumed inactive. Per the authorization,
-the task stays in `wip/` with the local-only WIP marker; no production change,
-merge, tag, release, publish, worker restart, or production pipx replacement
-was performed.
+**Preflight remains `wip`; production cutover is not approved.** Drae supplied
+the operator-verified Nomnom inventory on 2026-12-15: Nomnom is a **0.9.0
+manual producer only**, Python 3.12.3/pipx, ref-cli installed, **no running
+worker**, `local-transcribe-worker.service` **disabled**, no active
+ref-api/refwatch, no transcription timer/cron, NFSv3 hard/TCP, correct
+production queue path/UUID, and `queue.max_workers: 2`; Aether is the sole
+active production transcription worker. The former Nomnom discovery blocker is
+therefore cleared for planning, and Nomnom is included in the proposed 0.10.0
+upgrade as a **manual producer only** with its worker kept disabled.
 
-A separate explicit production window is required even after the Nomnom
-blocker is resolved. The proposed cutover and rollback procedures, checkpoints,
-and abort conditions are in
-`docs/QUEUE_UPGRADE_v0.10.0_RUNBOOK.md` and are **not authorized for execution
-by this preflight**.
+All executable technical gates on Minion/Aether and in disposable queues passed,
+including the new rollback-compatibility rehearsal, and Aether's restart
+history has been investigated. However Task 046 stays `wip` with the local-only
+WIP marker because (1) the required Nomnom-local artifact verification, backup,
+isolated upgrade/rollback/re-upgrade procedure cannot be executed from Minion
+or Aether and is prepared for Drae or a local OpenCode agent to run on Nomnom,
+and (2) production cutover still requires a separate explicit authorized change
+window. No production change, merge, tag, release, publish, worker restart,
+configuration edit, or production pipx replacement was performed.
 
 ## Scope and non-actions
 
-In scope: read-only production discovery on Minion-26 and Aether (Nomnom
-attempted; blocked); version-transition review 0.8.1/0.9.0 -> 0.10.0;
-compatibility-consumer discovery; candidate build and staging from exact commit
+In scope: read-only production discovery on Minion-26 and Aether; acceptance of
+operator-supplied Nomnom read-only inventory (no SSH/config changes);
+version-transition review 0.8.1/0.9.0 -> 0.10.0; compatibility-consumer
+discovery; candidate build and staging from exact commit
 `910937e75fbe68ba6e8b638d983d7da1f931d001`; fresh host-specific rollback
 baselines; isolated Minion upgrade/rollback/re-upgrade rehearsal; isolated
 Aether ROCm upgrade/rollback/re-upgrade rehearsal; real NFSv3 and cross-host
 queue-transition laboratory; Minion NFSv4.2 producer laboratory; candidate
-0.10 default `lt status` production-queue read-only timing; full isolated
-verification gate; cutover/rollback runbooks; sanitized evidence and
-documentation audit.
+0.10 default `lt status` production-queue read-only timing; rollback
+compatibility rehearsal with 0.10-created records, restored 0.9.0 worker, and
+0.8.1/0.9.0 producers; read-only Aether service restart investigation; full
+isolated verification gate; cutover/rollback runbooks including the
+Nomnom-local procedure; sanitized evidence and documentation audit.
 
 Non-actions performed: no application source change, version bump, merge to
 `main`, tag, publish, release, deployment, service stop/start/restart, worker
@@ -56,36 +62,40 @@ file deletion, `batch_status.json` regeneration, reboot, or Deno/system package
 installation. No installed 0.8.1 `lt status` was run against the production
 queue (it auto-writes `batch_status.json`).
 
-## Blocker — Nomnom cannot be verified
+## Nomnom discovery resolution and local procedure
 
-Exact observed blocker (2026-12-15, read-only):
+**Historical blocker (2026-12-15, preserved as evidence).** Direct SSH from
+both Minion and Aether returned
+`draeician@nomnom: Permission denied (publickey,password).` (exit 255). Minion
+DNS resolved `nomnom` -> `192.168.22.50` (`nomnom.draeician.com`) and Tailscale
+listed `100.69.237.110 nomnom draeician@ linux`; `~/.ssh/config` on Minion had
+only an `aether` alias. No SSH configuration, keys, or host services were
+changed. The stale production `slot-1.lock` metadata named Nomnom PID 1434777
+from 2026-11-20 but was not lock-held.
 
-- Minion DNS: `nomnom` -> `192.168.22.50` (`nomnom.draeician.com`); Tailscale
-  status lists `100.69.237.110 nomnom draeician@ linux`.
-- From Minion:
-  - `ssh -o BatchMode=yes -o ConnectTimeout=5 nomnom 'hostname; id'`
-    -> `draeician@nomnom: Permission denied (publickey,password).` exit 255.
-  - Same result for `draeician@nomnom`, explicit `~/.ssh/id_ed25519`, and
-    explicit `~/.ssh/ref-aether-ed25519` with `IdentitiesOnly=yes`.
-- From Aether: `ssh -o BatchMode=yes -o ConnectTimeout=5 nomnom ...` returns
-  the same `Permission denied (publickey,password).` exit 255. Aether has no
-  `nomnom` SSH alias and no Nomnom-authorized key available.
-- `~/.ssh/config` on Minion has an alias only for `aether`; no `nomnom` alias
-  or changed SSH configuration was created.
-- Production queue evidence cannot substitute for host verification: the
-  queue's `worker/slots/slot-1.lock` metadata says
-  `{"hostname":"nomnom","pid":1434777,"slot":1,"acquired_at":"2026-11-20T05:45:48.109666+00:00"}`.
-  The lock is not currently held (`lslocks` on Aether shows only Aether PID
-  4159715 holding shared `worker/worker.lock` and exclusive `slot-0.lock`), but
-  stale metadata is not proof that Nomnom has no running process or producer.
+**Operator-supplied inventory accepted (Drae, 2026-12-15).** Nomnom was
+inspected locally by the operator:
 
-Blocked facts: Nomnom `lt` version/provenance, `local-transcribe` unit/worker,
-config files, producer/ref integration, queue writes, active locks, and
-`batch_status.json` consumers. **Fail-closed conclusion:** cannot rule out a
-mixed-version producer/worker or an unverified Nomnom dependency. Required next
-action is an authorized operator decision/access path to verify Nomnom read-only
-(or an explicit attestation/removal decision); do not modify SSH keys/config,
-start/stop services, or install anything on Nomnom from this task.
+- `local-transcribe` **0.9.0** under pipx; Python **3.12.3**; pipx; ref-cli
+  installed.
+- **Manual producer only**: no running transcription worker;
+  `local-transcribe-worker.service` **disabled**; no active ref-api/refwatch;
+  no transcription timer/cron.
+- Filesystem: `/opt/md2` NFSv3 hard/TCP; production queue path
+  `/opt/md2/music/youtube/transcripts/transcription-queue`; UUID
+  `8c6fc098-8cbe-41ae-9689-dd759797a582`; config `queue.max_workers: 2`.
+- Aether is the sole active production transcription worker.
+
+**Resolution and remaining WIP condition.** Nomnom is no longer an unresolved
+discovery blocker; it is cleared for the proposed 0.10.0 upgrade as a **manual
+producer only**, with its worker staying disabled. Because Minion/Aether still
+have no authorized Nomnom access, the required Nomnom-local artifact
+verification, 0.9.0 baseline backup, isolated upgrade 0.9.0 -> 0.10.0 ->
+0.9.0 -> 0.10.0 rehearsal, and production-invariant checks are documented in
+`docs/QUEUE_UPGRADE_v0.10.0_RUNBOOK.md` §8 for Drae or a local OpenCode agent
+to execute on Nomnom. That local execution has **not yet occurred**; Task 046
+therefore remains `wip` until it is verified by the coordinator. Do not
+modify SSH keys/config or start/enable the Nomnom worker from this task.
 
 ## Host inventory and read-only findings
 
@@ -95,7 +105,7 @@ All times UTC; production queue is live and changes during observation.
 |------|-------------|---------------|----------------|----------------|-------------|--------------|
 | `minion-26` | Ubuntu 26.04.1; `7.0.0-48-generic` | 3.14.4 / 1.8.0 | **0.8.1** from VCS `b3cf22ee5da337fab9dcd37fb97506f5beab012b`; 52 frozen packages | `ref-api.service` active PID 2188 (ref 1.6.12b1.dev157+gce7329976; venv has no `local_transcribe`); `refwatch.service` active PID 2176 (not producer); `local-transcribe-worker.service` not-found; no crontab/producer timer | `/opt/md2` = depot.draeician.com:/mnt/tank/md2 **NFSv4.2** (`vers=4.2,local_lock=none,hard,tcp`) | `queue.path` production path, `expected_uuid` `8c6fc098-8cbe-41ae-9689-dd759797a582`, `expected_nfs_version: 3`, no `max_workers` key |
 | `aether` | Ubuntu 25.10; `6.17.0-41-generic` | 3.13.7 / 1.7.1 | **0.9.0** from VCS `42d12b251db1f5aea004d3208dc6b9adabbf5713`; 50 frozen packages | `local-transcribe-worker.service` active enabled PID 4159715, `--standby`, `NRestarts=30`; holds FLOCK local runtime + POSIX READ `worker/worker.lock` + POSIX WRITE `worker/slots/slot-0.lock`; no ref services/crontab/producer timer | `/opt/md2` = depot.draeician.com:/mnt/tank/md2 **NFSv3** (`vers=3,local_lock=none,hard,tcp`) | `queue.max_workers: 2`, production path/UUID, `expected_nfs_version: 3`, `expected_server: depot.draeician.com`, `expected_export: /mnt/tank/md2`, `watch_legacy_pending: false` |
-| `nomnom` | unknown (unreachable) | unknown | **unknown / blocked** | **unknown / blocked** | Not inspected | Previous 2026-11-08 preflight found no `lt`; current state cannot be verified |
+| `nomnom` | operator inventory: Python 3.12.3 / pipx | 3.12.3 / pipx | **0.9.0** under pipx; ref-cli installed; baseline tree not yet captured locally | **Manual producer only**; no running worker; `local-transcribe-worker.service` **disabled**; no active ref-api/refwatch; no transcription timer/cron | `/opt/md2` **NFSv3 hard/TCP**; correct production queue path/UUID | `queue.max_workers: 2`; operator-verified inventory accepted; local artifact verification/backup/rehearsal pending §8 procedure |
 
 ### Minion production/config/consumer facts
 
@@ -121,7 +131,9 @@ All times UTC; production queue is live and changes during observation.
   `2026-12-11 10:37:44.690834657 +0000`, sha256
   `d9151de18e48f783c2885509c8dc0566e23be812969c2f1d206dfbda01e5d00e`;
   unchanged before/after the candidate status measurement. No consumer found on
-  Aether either; Nomnom unknown.
+  Aether either; Nomnom operator inventory reports ref-cli installed but no
+  active ref-api/refwatch or transcription timer/cron; its local §8 procedure
+  records a read-only consumer check.
 
 ### Aether production/GPU/consumer facts
 
@@ -161,6 +173,38 @@ All times UTC; production queue is live and changes during observation.
   contains stale Nomnom metadata but is not lock-held.
 - Aether worker process commands/state were inspected read-only only; it was
   never stopped/restarted by this task.
+
+### Aether worker restart history — investigated (read-only)
+
+Evidence mirrored to Minion under `BASE/evidence/` (source on Aether outside
+Git): `aether-worker-restarts.txt` (sha256 `c71b3b9c...`),
+`aether-worker-restarts-summary.txt` (sha256 `0f49564a...`), and
+`aether-worker-restarts-components.txt` (sha256 `76a43960...`).
+
+- Current service state: active PID **4159715** since `2026-12-14 22:24:44
+  UTC` (`state.json` started `22:24:45`), `ActiveExitTimestamp=2026-12-14
+  22:24:34 UTC`, `Result=success`, `Restart=on-failure`, `RestartUSec=10s`,
+  `InvocationID=98fa0c3c84db41869495402711a27477`, `NRestarts=30`. No new
+  restart occurred during the subsequent ~8 hours of observation.
+- Journal covers `2026-10-19T22:04:01Z` through `2026-12-15T01:06:00Z`
+  (19,425 lines). Full-history failure counts: **74 exit-code**, **37 oom-kill**
+  (`status=9/KILL`), **36 core-dump** (`status=6/ABRT`). Restart counter events
+  include older manager stretches/reset counters and current manager PID 2659
+  counters 1..14 (Oct 28-Nov 10), then reset and counters 1..30 ending at
+  `2026-12-14T22:24:44Z`; `NRestarts=30` matches the last counter.
+- Current period since Dec 14 22:24:44 has 91 journal lines and 3 yt-dlp 403
+  job failures (not service restarts). Recent pre-restart history includes
+  recurring ROCm/HIP **Memory Fault Error** in `thrust::...__parallel_for`
+  `__fill` kernels followed by `CUDA failed with error an illegal memory access
+  was encountered` or `hipErrorIllegalAddress` and SIGABRT (core-dumps Dec 7,
+  Dec 11, and Dec 14 at 17:09/20:20/22:24); older failures include OOM kills
+  with ~25-26 GiB memory/swap peaks and exit-code failures.
+- **Do not claim historical stability.** `NRestarts=30` is a historical count
+  including ROCm ABRT/OOM/exit failures, not evidence of long-term stability.
+  The proposed cutover records the pre-existing baseline and monitors for new
+  restarts/crash loops; any new ROCm ABRT/OOM after upgrade is an incident, not
+  presumed upgrade-caused or upgrade-fixed. No service restart/change was made
+  by this preflight.
 
 ## Candidate artifact — PASS
 
@@ -310,7 +354,55 @@ strace outside Git `BASE/evidence/prod-status-default.strace` (~508 KB).
 | Compatibility / temp output | No `batch_status.json` in temp output dir; production `batch_status.json` size/mtime/mode/sha256 unchanged (`d9151de1...`, 3,740,814 bytes, mtime `2026-12-11 10:37:44.690834657 +0000`) |
 | Queue / worker state | Production counts and state-listing hash `48a62ff3...` identical before/after the 5 runs; worker state unchanged; no writes/renames under production paths in strace |
 | Strace audit (additional run) | Exactly one directory `openat` per state dir (6 total: pending/processing/retry/completed/failed/cancelled); **0** execution JSON opens; **0** execution JSON stats; `batch_status.json` not accessed; only queue paths opened were `worker/worker.lock` and `worker/slots/slot-0.lock` for lock probing (`O_RDWR|O_CREAT|O_APPEND`, no bytes written; inode size/mtime/ctime unchanged) |
-| Caveat | Routine status probes lock paths with `O_RDWR\|O_CREAT\|O_APPEND`; on this production queue the expected lock files already exist and metadata was unchanged. Do not run this inspection on a queue missing expected lock files (would create empty lock files). The isolated config (matching Minion production config, which lacks `queue.max_workers`) made status report cap 1 while Aether config has max_workers 2; active slot 0 is still reported. Not changed here. |
+| Caveat | Routine status probes lock paths with `O_RDWR\|O_CREAT\|O_APPEND`; on this production queue the expected lock files already exist and metadata was unchanged. Do not run this inspection on a queue missing expected lock files (would create empty lock files). The isolated diagnostic config matched Minion's production config and lacked `queue.max_workers`, so that run reported cap 1/1 even though Aether has `max_workers: 2`; this was a config-fixture artifact, not Aether's expected output. |
+
+### Corrected Aether `max_workers: 2` status check — PASS (read-only)
+
+Re-ran candidate 0.10 default status read-only against the production queue with
+an isolated config containing `queue.max_workers: 2` and Aether's production
+queue path/UUID/expected NFSv3. Evidence:
+`BASE/evidence/prod-status-max2.txt` (sha256 `bdd4edadd38bdb52d9cc919e4c0c3c5316c35fed89602150d29c110c2d7afb4f`).
+
+- Output: Total 11,708; pending 0, processing 0, retry 0, completed 9,634,
+  failed 258, cancelled 1,816; `Transcript validation: not performed (use
+  --validate ...)`; `Worker NLM lock: held_elsewhere`; **`Worker cap: 2`**;
+  `Legacy worker.lock: shared (0.9 workers)`; **`Active workers: 1/2`**;
+  `slot 0 host=aether pid=4159715 job=-`.
+- `batch_status.json` sha256 stayed
+  `d9151de18e48f783c2885509c8dc0566e23be812969c2f1d206dfbda01e5d00e`;
+  no compatibility file in the disposable `--output-dir`; exit 0.
+- The cutover runbook and expected Aether verification output now require
+  `Worker cap: 2` / `Active workers: 1/2`, not `1/1`. Proposal only: standardize
+  `queue.max_workers: 2` across Minion, Aether, and Nomnom; no config was
+  changed during preflight (Minion still lacks the key and is producer-only).
+
+## Rollback compatibility rehearsal — PASS
+
+Fresh disposable NFSv3 queue under the shared lab root
+`/opt/md1/git/tmp/local-transcribe-queue-lab/task046-20261215T005142Z-7a175420/rollback-compat-20261215T063333Z/queue`
+(UUID `e6ebdaf4-90df-48c7-8fa7-d0882ebf9edb`); production queue and pipx/config
+untouched. Isolated `PIPX_HOME`/`HOME`/`XDG_*`/`TMPDIR`; Aether env seeded from
+read-only copy of production site-packages preserving injected ROCm packages;
+Minion env seeded from host deps. Evidence:
+`BASE/rollback-compat-aether/` and `BASE/rollback-compat-minion/`
+(checksum manifest `BASE/evidence/rollback-compat-checksums.txt`).
+Production read-only gates/snapshots before, during, and after confirmed Aether
+worker PID 4159715 active/`NRestarts=30`, config hash `e4d37bcd...` unchanged,
+`batch_status.json` hash `d9151de1...` unchanged, production
+pending/processing/retry 0, Minion config hash `bc415d3a...` unchanged; isolated
+envs were removed afterward.
+
+| Stage | Observed proof |
+|-------|----------------|
+| 0.10.0 candidate creates/processes records | Wheel sha256 `b0d6fd78...`; isolated upgrade from captured 0.9.0 env exit 0; `lt version` 0.10.0; `pipshow`/freeze retained `ctranslate2 4.8.3` and ROCm SDK `7.13.0a20260515`; queue init exit 0; enqueued local `010a.wav` (`9f390747-...`, source_key `local:b84fafd52a6d9252`) and `010b.wav` (`9ac45c9e-...`); 0.10 worker `--once` processed 1 job (`010a` -> completed, non-empty transcript `local_b84f...json`, record sha256 `397d3d12...`); `010b` left pending. Default 0.10 status on disposable queue wrote no `batch_status.json` (`compat_after_010_default=no`). |
+| Restored 0.9.0 worker consumes 0.10-created pending record | Removed 0.10 package/dist-info, restored captured 0.9.0 tree; `sha256sum -c baseline-sha256.txt` 44 files OK (`hash_verify_rollback-090_exit=0`); `lt version` 0.9.0; pip metadata 0.9.0 with ROCm packages unchanged; 0.9.0 `queue stats/list` read the 0.10 completed + pending records; 0.9 worker `--once` processed pending `010b` -> completed non-empty transcript (worker `aether:4183559` slot 0); **0.10-completed `010a` record byte-for-byte unchanged** (`010a_completed_record_unchanged=True`, sha256 `397d3d12...`). |
+| 0.9.0 producer writes into 0.10-record queue | 0.9.0 `lt transcribe 090c.wav --no-wait` enqueued `904ad6b6-...` (`local:b75e8d...`); 0.9 worker `--once` processed it -> completed non-empty transcript. |
+| 0.8.1 producer reads/writes 0.10/0.9-record queue | Minion restored captured 0.8.1 tree; `sha256sum -c baseline-sha256.txt` 43 files OK; `lt version` 0.8.1; `queue stats/list/show` succeeded on queue containing 0.10/0.9 completed records; 0.8.1 `lt transcribe 081d.wav --no-wait` enqueued `d97bbfdd-...` (`local:7d164b...`) with expected fields; 0.9.0 worker `--once` processed it -> completed non-empty transcript (worker `aether:4184306` slot 0). |
+| Final state | 4 completed (`010a`, `010b`, `090c`, `081d`), 0 pending/processing/retry/failed/cancelled; all transcripts non-empty; `010a` record unchanged (`hash-stability-final.txt`); restored 0.9.0 final ROCm diagnostic passed `ctranslate2=4.8.3`, `rocm-sdk-* 7.13.0a20260515`, `gpu_runtime_status=(True,'')`, `gpu_backend=amd-rocm`, libhsa `97fbbeda...`. Note: `rocm-check-010.txt` traceback was an ad-hoc diagnostic ordering issue (imported `ctranslate2` before `prepare_gpu_runtime()`); the 0.10 worker path succeeded and the earlier full Aether rehearsal verified 0.10 GPU; see `rocm-check-010-note.txt`. |
+
+This proves 0.9.0 worker rollback compatibility against 0.10-created records and
+sequential older producer compatibility; it does **not** authorize concurrent
+mixed-version producer writers (still forbidden).
 
 ## Version-transition and compatibility review
 
@@ -334,11 +426,38 @@ strace outside Git `BASE/evidence/prod-status-default.strace` (~508 KB).
   from task 044: do not run 0.8.1 and 0.10 producers concurrently; quiesce
   Minion producers before replacing its `lt` and avoid admin writes
   (`repair`/`import`/`force`) during the window.
+- Rollback compatibility: restored 0.9.0 tree verified and consumed a
+  0.10-created pending job without altering a 0.10-completed record; 0.9.0 and
+  0.8.1 producers sequentially read/enqueued records against the same
+  0.10/0.9 record queue; 0.9.0 worker processed jobs from both older producers.
+  This supports the proposed 0.9.0 Aether rollback and 0.8.1/0.9.0 producer
+  restore paths; mixed-version concurrent producer writers remain forbidden.
 - Compatibility consumer discovery: no accessible `batch_status.json` or
   `lt status` consumer found on Minion/Aether; production `batch_status.json`
-  is stale from 2026-12-11 and was not regenerated. Any consumer discovered
-  later must add `--write-compat` or use `lt report`; Nomnom consumers are
-  unknown because that host is blocked.
+  is stale from 2026-12-11 and was not regenerated. Nomnom operator inventory
+  reports ref-cli installed but no active ref-api/refwatch or transcription
+  timer/cron; its local §8 procedure records a read-only consumer check and
+  must not run 0.9.0 `lt status` against the production queue during precheck.
+  Any consumer discovered later must add `--write-compat` or use `lt report`.
+
+## Nomnom-local procedure prepared — not yet executed
+
+Runbook §8 now contains the Nomnom-local procedure for Drae or a local OpenCode
+agent: verify staged wheel/sdist hashes (`b0d6fd78...`, `07ee7e13...`), capture
+read-only host/version/service/process/timer/cron/NFS/config/config-mount
+evidence without touching production, create a 0.9.0 baseline tree tarball plus
+`baseline-sha256.txt`/pipx metadata/protected config copy outside Git under
+Nomnom's `BASE/rollback-nomnom/`, seed an isolated
+`PIPX_HOME`/`HOME`/`XDG_*`/`TMPDIR` from production site-packages, verify the
+captured 0.9.0 tree hashes, exercise a disposable local queue with 0.9.0
+producer, upgrade isolated env to 0.10.0 via offline `pipx --force --no-deps
+--no-index`, verify version/deps/no compat write, roll back isolated env to
+captured 0.9.0 tree and re-verify hashes/records, re-upgrade to 0.10.0, and
+confirm production still runs 0.9.0 with config/queue/`batch_status.json`
+unchanged, worker still disabled/inactive, no test keys in production, and no
+SSH/config/node changes. Execution must happen on Nomnom; it cannot be performed
+from Minion/Aether. Task remains `wip` until that evidence is returned and
+reviewed.
 
 ## Documentation inconsistency audit (reported; app docs not changed)
 
@@ -361,30 +480,42 @@ strace outside Git `BASE/evidence/prod-status-default.strace` (~508 KB).
   - `rehearsal-aether/`: isolated Aether ROCm rehearsal logs/outputs/verify JSON
   - `rollback-minion-26/`: captured 0.8.1 baseline, installed tree tarball, protected config copy, hashes
   - `rollback-aether/`: captured 0.9.0 baseline, installed tree tarball, protected config copy, ROCm hashes/lists/tarball on Aether
-  - `evidence/`: production status evidence, raw strace (outside Git), evidence sha256 manifest
+  - `rollback-compat-aether/`: isolated 0.10/0.9 rollback-compat logs, record snapshots, hash stabilities, production read-only gates, ROCm check note
+  - `rollback-compat-minion/`: isolated 0.8.1 producer logs, baseline hash verification, record snapshot, production read-only check
+  - `evidence/`: production status evidence (including corrected max_workers 2 check `prod-status-max2.txt`), Aether restart investigation (`aether-worker-restarts*.txt` mirrored from Aether), raw strace (outside Git), `sha256sums.txt`, `rollback-compat-checksums.txt`
 - Raw large binaries, protected config copies, and raw strace remain outside Git;
-  only sanitized summaries and proposed runbooks/docs are committed.
+  only sanitized summaries and proposed runbooks/docs are committed. Nomnom
+  baseline/evidence directories do not exist yet because they are created by the
+  Nomnom-local procedure; do not fabricate or copy another host's baseline for
+  Nomnom.
 
 ## Unperformed / unknown
 
 | Item | State |
 |------|-------|
-| Nomnom current host/lt/worker/config/producer/consumer state | **BLOCKED — unverified (SSH auth denied)** |
-| Production cutover/rollback execution on Minion/Aether | **not authorized; not performed** |
+| Nomnom host/lt/worker/config/producer inventory | **accepted** from operator (0.9.0 manual producer only; worker disabled; Python 3.12.3/pipx; ref-cli installed; no active ref-api/refwatch; no timer/cron; NFSv3 hard/TCP; correct queue path/UUID; max_workers 2) |
+| Nomnom-local artifact verification, baseline backup, isolated upgrade/rollback/re-upgrade, production invariants | **prepared in runbook §8; not yet executed** (requires Drae/local agent on Nomnom; cannot run from Minion/Aether) |
+| Nomnom baseline tree tarball/hash and consumer scan | **not yet captured**; do not assume Aether baseline applies |
+| Production cutover/rollback execution on Minion/Aether/Nomnom | **not authorized; not performed** |
 | Production test URL enqueue through Minion `ref-api`/production NFSv4.2 | **not performed** (read-only phase) |
 | Production Aether worker stop/start or live pipx replacement | **not performed** (isolated rehearsal only) |
-| Production `batch_status.json` regeneration / consumer validation on Nomnom | **not performed**; Nomnom unknown |
+| Production `batch_status.json` regeneration / consumer validation on Nomnom | **not performed**; consumer scan is part of Nomnom-local §8 procedure |
 | Full provider/network YouTube download in rehearsal | not performed (no network dependency; queue/CLI/ROCm local transcription exercised) |
 | Separate missing-transcript completed execution investigation | not performed / out of scope (observed only; not repaired) |
+| Aether worker restart root cause fix (ROCm/HIP kernel fault/OOM) | not performed / out of scope; read-only history analyzed and documented |
 
 ## Next action
 
-1. Provide an authorized read-only way to verify Nomnom (SSH/operator evidence
-   or an explicit attestation/decision), or decide Nomnom is out of scope; do
-   not modify SSH keys/config or services from this task.
-2. After the Nomnom blocker is cleared, coordinator reviews this preflight and
-   decides whether to accept residual constraints (Minion NFSv4.2 producer-only,
-   local config `max_workers` reporting mismatch, mixed-version writer rule,
-   0.8.1 `lt status` compatibility write hazard, rollback semantics).
+1. Drae or a local OpenCode agent with Nomnom access executes
+   `docs/QUEUE_UPGRADE_v0.10.0_RUNBOOK.md` §8 on Nomnom (manual producer only;
+   worker stays disabled; no production queue writes; no SSH/config changes) and
+   returns sanitized evidence/hashes to the coordinator.
+2. Coordinator verifies the Nomnom-local rehearsal and reviews residual
+   constraints (Nomnom manual-producer quiescence, standardized
+   `queue.max_workers: 2` proposal, Minion NFSv4.2 producer-only, Aether
+   historical ROCm/OOM restart risk, 0.8.1 `lt status` compatibility write
+   hazard, rollback semantics, stale queue metadata).
 3. Only after explicit authorization for a production change window, execute
-   the checkpoints in `docs/QUEUE_UPGRADE_v0.10.0_RUNBOOK.md`.
+   the checkpoints in `docs/QUEUE_UPGRADE_v0.10.0_RUNBOOK.md`; do not move Task
+   046 out of `wip/` until the Nomnom procedure is verified and coordinator
+   approval is recorded.

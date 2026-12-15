@@ -820,3 +820,82 @@ window.
 **Important constraints.** Minion `/opt/md2` is NFSv4.2 while its config says `expected_nfs_version: 3`; keep producer-only and do not alter mounts/config. Aether `/opt/md2` is NFSv3 for the worker. Do not run installed 0.8.1 `lt status` on production (auto-writes `batch_status.json`). Do not run mixed-version producers or delete lock files. Documentation still has stale single-exclusive-worker/Nomnom-worker-host assumptions in `SPEC-queue.md`, `project_spec.md`, `AGENTS.md`, `docs/QUEUE_OPERATOR.md`, and early sections of this journal; recorded in Task 046, not modified by this preflight.
 
 **Next action.** Coordinator must provide an authorized read-only Nomnom verification (or explicit scope/attestation decision), resolve residual constraints (Minion NFSv4.2 producer-only, config `max_workers` reporting mismatch, stale compat/queue metadata, mixed-version writer rule), and then explicitly authorize any production change window before executing `docs/QUEUE_UPGRADE_v0.10.0_RUNBOOK.md`.
+
+**Follow-up (2026-12-15, §29).** Drae supplied the operator-verified Nomnom inventory; the Nomnom blocker above is resolved for planning. The task remains `wip` pending the Nomnom-local §8 rehearsal and a separate authorized change window. See §29.
+
+## 29. Nomnom inventory accepted; rollback compatibility and restart history; cutover remains WIP (DEPLOY-PREFLIGHT-0100 follow-up, 2026-12-15)
+
+**Decision.** Accept Drae's operator-supplied Nomnom read-only inventory and
+include Nomnom in the proposed 0.10.0 upgrade as a **manual producer only**;
+keep its `local-transcribe-worker.service` **disabled** and do not modify SSH
+configuration. Nomnom is 0.9.0 under pipx (Python 3.12.3, pipx, ref-cli
+installed), no running worker, no active ref-api/refwatch, no transcription
+timer/cron, NFSv3 hard/TCP, correct production queue path/UUID,
+`queue.max_workers: 2`; Aether is the sole active production transcription
+worker. Task 046 remains `wip/` with the local-only WIP marker because the
+Nomnom-local artifact verification/backup/isolated upgrade-rollback-re-upgrade
+procedure (runbook §8) cannot be executed from Minion/Aether and has not yet
+been run, and production cutover still requires a separate authorized change
+window. No production upgrade, service/config change, worker activation,
+merge, tag, publish, release, lock deletion, queue mutation, or `batch_status`
+regeneration was performed.
+
+**Additional preflight results (sanitized evidence under `BASE/`, outside Git).**
+
+- **Rollback compatibility — PASS.** In a fresh disposable NFSv3 queue under
+  the shared lab root (`rollback-compat-20261215T063333Z`), candidate 0.10.0
+  enqueued local-audio jobs and its isolated worker completed `010a` with a
+  non-empty transcript (record sha256 `397d3d12...`), leaving `010b` pending.
+  Restoring the captured 0.9.0 tree (`sha256sum -c baseline-sha256.txt` 44
+  files OK) and running the 0.9.0 worker completed the 0.10-created pending
+  `010b` while the 0.10-completed `010a` record stayed byte-identical. The
+  0.9.0 producer enqueued `090c` and the 0.9.0 worker completed it; Minion's
+  restored captured 0.8.1 tree (43 files hash-verified) read the 0.10/0.9
+  records via `queue stats/list/show` and enqueued `081d`, which the 0.9.0
+  worker completed. Final queue: 4 completed, 0 failed/pending/retry; all
+  transcripts non-empty; production config/worker PID/`NRestarts=30`/
+  `batch_status.json` hashes unchanged. Evidence:
+  `BASE/rollback-compat-aether/`, `BASE/rollback-compat-minion/`,
+  `BASE/evidence/rollback-compat-checksums.txt`. Concurrent mixed-version
+  producer writers remain forbidden.
+- **Aether `max_workers: 2` status correction — PASS.** Read-only candidate
+  0.10 default status with an isolated config matching Aether's
+  `queue.max_workers: 2` reported `Worker cap: 2` and **`Active workers: 1/2`**
+  (slot 0 host=aether PID 4159715), no compat write, `batch_status.json`
+  unchanged. The earlier isolated Minion-like config lacking `max_workers`
+  reported 1/1 and is not Aether's expected cutover/rollback output
+  (`BASE/evidence/prod-status-max2.txt`). Proposal only: standardize
+  `queue.max_workers: 2` across Minion, Aether, and Nomnom; no config edits
+  during preflight (Minion remains producer-only on NFSv4.2).
+- **Aether restart history — investigated, not stable.** Service is active
+  PID 4159715 since `2026-12-14 22:24:44 UTC` with no restart during ~8h of
+  observation, but `NRestarts=30` is historical: 74 exit-code, 37 OOM-kill,
+  and 36 core-dump failures across the journal; restart counters reset across
+  manager stretches and current manager PID 2659 reached 30 at
+  `2026-12-14T22:24:44Z`. Recent pre-restart core-dumps (Dec 7/11/14 at
+  17:09/20:20/22:24) show ROCm/HIP `Memory Fault Error` in
+  `thrust::...__parallel_for` `__fill` kernels followed by illegal memory
+  access/`hipErrorIllegalAddress` and SIGABRT; older failures include OOM
+  kills (~25-26 GiB peaks) and exit-code failures. Evidence mirrored to
+  `BASE/evidence/aether-worker-restarts*.txt`. Do not claim historical
+  stability; monitor for new restarts/GPU faults rather than assuming the
+  upgrade fixes or causes them.
+- **Lock-probe caveat preserved.** Routine status probes lock paths with
+  `openat(..., O_RDWR|O_CREAT|O_APPEND, 0666)`; existing production lock files
+  were unchanged, but running status on a queue missing expected lock files can
+  create empty lock files. Do not run it there; never delete lock files.
+- **Nomnom-local procedure prepared.** Runbook §8 specifies local artifact
+  SHA256 verification, read-only precheck, 0.9.0 baseline tree/config backup
+  mode 0600, isolated environment seed, disposable-queue 0.9.0 -> 0.10.0 ->
+  0.9.0 -> 0.10.0 rehearsal with captured-tree hash checks, no-compat default
+  status check, production invariant checks, and handoff. It must be executed
+  locally on Nomnom by Drae/local OpenCode agent; task stays `wip` until
+  evidence is reviewed.
+
+**Next action.** Execute runbook §8 on Nomnom (manual producer only; worker
+stays disabled; no production queue writes), return sanitized evidence to the
+coordinator, review residual constraints (manual-producer quiescence,
+`max_workers: 2` proposal, Minion NFSv4.2 producer-only, historical Aether
+ROCm/OOM restart risk, 0.8.1 status write hazard, stale queue metadata), and
+only then authorize a separate production change window. Do not merge, tag,
+publish, deploy, restart workers, or modify production from Task 046.

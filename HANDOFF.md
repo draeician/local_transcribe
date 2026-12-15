@@ -2993,3 +2993,96 @@ production queue from this task. After clearance, coordinator reviews residual
 constraints and authorizes a separate production window; only then may the
 proposed runbook be executed. No merge/tag/publish/deploy/worker restart/
 production pipx change occurred.
+
+## Task 046 / DEPLOY-PREFLIGHT-0100 continuation — Nomnom inventory accepted; rollback compatibility and restart analysis (WIP), 2026-12-15, OpenCode
+
+### Status and scope
+
+Task 046 remains in `wip/` with the local-only `.local-transcribe-wip` marker.
+No production upgrade, service/config change, worker activation, queue
+mutation, lock deletion, `batch_status.json` regeneration, merge, tag, publish,
+or release was performed. Previous preflight evidence at commit `847d7c2` is
+preserved.
+
+Drae supplied the operator-verified Nomnom inventory: **0.9.0 manual producer
+only**, Python 3.12.3/pipx, ref-cli installed, **no running worker**,
+`local-transcribe-worker.service` **disabled**, no active ref-api/refwatch, no
+transcription timer/cron, NFSv3 hard/TCP, correct production queue path/UUID,
+`queue.max_workers: 2`; Aether is the sole active production transcription
+worker. The former SSH/Nomnom discovery blocker is cleared for planning. Nomnom
+is included in the proposed 0.10.0 upgrade as a manual producer only with its
+worker kept disabled. No SSH configuration/keys were modified.
+
+### New evidence (sanitized, outside Git under `BASE/`)
+
+- **Rollback compatibility rehearsal — PASS.** Fresh disposable NFSv3 queue at
+  `LABDIR/rollback-compat-20261215T063333Z/queue` (UUID
+  `e6ebdaf4-90df-48c7-8fa7-d0882ebf9edb`). Candidate 0.10.0 enqueued local-audio
+  jobs and its isolated worker completed `010a` with non-empty transcript
+  (record sha256 `397d3d12...`), leaving `010b` pending. Restoring captured
+  0.9.0 tree (`sha256sum -c baseline-sha256.txt`, 44 files OK) and running
+  restored 0.9.0 worker completed 0.10-created pending `010b` while 0.10
+  `010a` completed record remained byte-identical. 0.9.0 producer enqueued
+  `090c` and 0.9.0 worker completed it. Restored captured Minion 0.8.1 tree
+  (43 files hash-verified) read 0.10/0.9 records via `queue stats/list/show`
+  and enqueued `081d`; 0.9.0 worker completed it. Final: 4 completed, 0
+  failed/pending/retry, all transcripts non-empty; production config/worker
+  PID 4159715/`NRestarts=30`/`batch_status.json` hashes unchanged; isolated
+  envs removed. Evidence: `BASE/rollback-compat-aether/`,
+  `BASE/rollback-compat-minion/`, `BASE/evidence/rollback-compat-checksums.txt`.
+  Concurrent mixed-version producer writers remain forbidden.
+- **Corrected Aether `max_workers: 2` status — PASS.** Read-only candidate 0.10
+  default status with isolated config `queue.max_workers: 2` reported
+  `Worker cap: 2`, **`Active workers: 1/2`** (slot 0 host=aether PID 4159715
+  job=-), no compat write, `batch_status.json` unchanged; evidence
+  `BASE/evidence/prod-status-max2.txt` (sha256 `bdd4edad...`). Earlier
+  Minion-like config lacking `max_workers` reported 1/1; runbook now expects
+  Aether `1/2`. Proposal only: standardize `queue.max_workers: 2` across
+  Minion/Aether/Nomnom; no config edits during preflight.
+- **Aether restart investigation (read-only).** Currently active PID 4159715
+  since `2026-12-14 22:24:44 UTC` with no restart during ~8h observation;
+  `NRestarts=30` is historical. Journal `2026-10-19T22:04:01Z`..`2026-12-15T01:06:00Z`
+  (19,425 lines) counts 74 exit-code, 37 oom-kill (`status=9/KILL`), 36
+  core-dump (`status=6/ABRT`). Restart counters reset across manager
+  stretches; current manager PID 2659 reached counter 30 at
+  `2026-12-14T22:24:44Z`. Recent pre-restart core-dumps (Dec 7/11/14, last at
+  22:24) show ROCm/HIP `Memory Fault Error` in `thrust::...__parallel_for`
+  `__fill` kernels followed by illegal memory access/`hipErrorIllegalAddress`
+  and SIGABRT; older failures include OOM kills (~25-26 GiB peaks) and
+  exit-code failures. Current period has 91 journal lines and 3 yt-dlp 403 job
+  failures, not service restarts. Do not claim historical stability; monitor
+  for new restarts/GPU faults. Evidence mirrored to
+  `BASE/evidence/aether-worker-restarts*.txt`.
+- **Nomnom-local procedure prepared (not yet executed).** Runbook §8 now
+  contains local artifact SHA256 verification, read-only precheck, 0.9.0
+  baseline/backup (tree tarball, `baseline-sha256.txt`, pipx metadata,
+  mode-0600 config copy), isolated `PIPX_HOME`/`HOME`/`XDG_*`/`TMPDIR` seed,
+  disposable-queue 0.9.0 -> 0.10.0 -> 0.9.0 -> 0.10.0 rehearsal with hash
+  verification and no-compat default status check, production invariant
+  checks, and handoff. It must be executed locally on Nomnom by Drae or a local
+  OpenCode agent; cannot run from Minion/Aether. Task stays `wip` until its
+  sanitized evidence is returned and reviewed.
+
+### Documentation updates
+
+- `docs/QUEUE_UPGRADE_v0.10.0_RUNBOOK.md`: Nomnom manual-producer topology and
+  §8 local procedure; Nomnom quiescence in cutover and rollback; Aether expected
+  `Worker cap: 2` / `Active workers: 1/2`; `queue.max_workers: 2`
+  standardization proposal; rollback compatibility evidence; Aether restart
+  caution; preserved status lock-probe caveat (can create missing lock files);
+  no production execution authorized.
+- `docs/QUEUE_DESIGN_DECISIONS.md`: §28 historical record plus §29 follow-up
+  with accepted inventory, rollback-compat/restart results, and WIP decision.
+- `.crules/tasks/wip/046-deploy-preflight-v0.10.0.md`: updated inventory,
+  evidence, rollback-compat, restart analysis, Nomnom §8 pending state, and
+  next action; remains WIP.
+
+### Next action / stop point
+
+STOP for coordinator review. Drae or a local OpenCode agent with Nomnom access
+should execute runbook §8 on Nomnom (manual producer only; worker stays
+disabled; no production queue writes; no SSH/config changes) and return
+sanitized evidence. Coordinator then reviews residual constraints and
+authorizes a separate change window before any production execution. Do not
+move task out of `wip/`, merge, tag, deploy, restart workers, or modify
+production from this task.
