@@ -3356,3 +3356,122 @@ dependency change, queue repair/purge/retry/manual edit, tag, publication, or
 merge into `main` occurred. All rollback/deployment artifacts and exact
 command/exit-code evidence remain preserved outside Git. Ready for Nomnom's
 local production upgrade; **STOP for coordinator instructions.**
+
+## Task 047 / DEPLOY-0100 — v0.10.0 production deployment: Nomnom checkpoint (STOP boundary), 2026-12-15, OpenCode
+
+### Ownership and scope
+
+Delegated Nomnom-local production upgrade executed on host `nomnom` by
+OpenCode — ArliAI DeepSeek per runbook Phase 2b (manual producer only; worker
+stays disabled/inactive), with branch `chore/deploy-v0.10.0` at expected remote
+HEAD `62426d0fc96704bd3725506663d8fe3ac927bbd8`. Local-only ignored
+`.local-transcribe-wip` was updated with delegated ownership/UTC start
+`2026-12-15T15:52:47Z` and retained. Manual producers remained suspended; no
+SSH access/config change or remote Nomnom upgrade was attempted. Minion
+checkpoint above is preserved; Aether has not been upgraded.
+
+**Evidence (outside Git):**
+`nomnom:BASE/evidence/cutover-20261215T1607Z/` where
+`BASE=/home/draeician/.local/share/local-transcribe/deploy-artifacts/20261215T0040Z-v0.10.0`;
+host-local `BASE/rollback-nomnom/` baseline/config copy and rollback artifacts
+retained. Staged candidate wheel:
+`/tmp/opencode/nomnom-task046/local_transcribe-0.10.0-py3-none-any.whl`
+(Nomnom has no `BASE/dist/`; no rebuild or network/index install).
+
+### Entry gate — PASS (`entry-gate-result.txt` `2026-12-15T16:08:40Z`)
+
+- Candidate wheel sha256
+  `b0d6fd78cf9d71d2799084c5a95234771d1c52887da3d3581ded2eb927d330c6`,
+  sdist `07ee7e1316d95d0b8516f8cfefa8a6268e9851bdef81b6c4284125d10c4b2a82`,
+  `SHA256SUMS` `33d5cfa85578ebfbc2f14e645b167e6ee6968c268f3e7e57da2dcc73fbd1e86a`;
+  `sha256sum -c` OK.
+- Rollback baseline: tarball sha256
+  `a131dd5e23f49a4133682190dd0493faa7a998ceab42bf892d8a867e955b06bc`;
+  `baseline-sha256.txt` 96/96 OK; protected `config.yaml` copy mode `0600`,
+  sha256 `f5823f6c56aded237daba1e9c75029194f027458a4bb89fb585e1385929a3a87`,
+  byte-identical to production config; pipx metadata/freeze/pip-show present.
+- Production before: `lt version`/`--version`, metadata, `pip show` all
+  `0.9.0`; Python `3.12.3`, pipx `1.4.3`; 0.9.0 dist-info present, 0.10.0
+  absent. Config sha256 `f5823f6c...`, mode `664`, size `325`, mtime
+  `2026-11-14 14:58:33.623457090 -0600`; semantics production queue path,
+  UUID `8c6fc098-8cbe-41ae-9689-dd759797a582`, `expected_nfs_version: 3`,
+  `max_workers: 2`, `watch_legacy_pending: false`, transcripts root
+  `/opt/md2/music/youtube/transcripts`. `/opt/md2` NFSv3
+  `vers=3,hard,proto=tcp,local_lock=none`; disk ~2.0 TiB free `/home` and
+  ~4.4 TiB free `/opt/md2`.
+- Worker service `disabled` (rc 1)/`inactive` (rc 3); no
+  `local-transcribe`/`/lt`/`ref-api`/`refwatch` process; no transcription
+  timer/cron; consumer scan `none`.
+- Queue UUID/`created_by: nomnom` matched; counts pending 0, processing 0,
+  retry 0, completed 9634, failed 258, cancelled 1816; keys 13512; state
+  manifest 11,709 lines sha256 `c263dc34...`; keys manifest sha256
+  `34d42520...`; expected test keys absent; worker state `aether-4159715`
+  host `aether` pid `4159715` slot 0 active true current null; expected lock
+  files confirmed present before status (`worker/worker.lock` 98 bytes,
+  `worker/slots/slot-0.lock` 143 bytes, `worker/slots/slot-1.lock` 143
+  bytes); `batch_status.json` sha256
+  `d9151de18e48f783c2885509c8dc0566e23be812969c2f1d206dfbda01e5d00e`, mode
+  `664`, size 3,740,814, mtime `2026-12-11 04:37:44.690834657 -0600`.
+
+### Nomnom upgrade and verification — PASS (`verify-result.txt` `2026-12-15T16:19:19Z`)
+
+- Ran offline upgrade exit 0 against existing venv Python 3.12.3:
+  `pipx install --force --pip-args="--no-deps --no-index" "/tmp/opencode/nomnom-task046/local_transcribe-0.10.0-py3-none-any.whl"`.
+- Post-upgrade `lt version`/`--version`, `importlib.metadata`, `pip show` all
+  `0.10.0`; `local_transcribe-0.10.0.dist-info` present and 0.9.0 absent;
+  shim target and shebang unchanged.
+- Dependency freeze excluding `local-transcribe` identical before/after (54
+  lines each, empty diff; `Requires:` unchanged); only local-transcribe
+  reference changed from 0.9.0 VCS `42d12b25...` to wheel sha256
+  `b0d6fd78...`; `pipx_metadata.json` updated by pipx (sha256 `95ea8f0b...`
+  → `a0d6e494...`).
+- Config hash/stat unchanged `f5823f6c...`/mode 664 size 325 same mtime, YAML
+  semantics still path/UUID/expected NFSv3/`max_workers: 2`/transcripts root;
+  NFSv3 hard/TCP/local_lock=none unchanged.
+- Five default `lt status` runs, all exit 0, stderr empty, each <2 s:
+  1893, 377, 362, 403, 364 ms (median 377 ms; worst 1893 ms). Output each:
+  Total 11708; pending 0, processing 0, retry 0, completed 9634, failed 258,
+  cancelled 1816; `Transcript validation: not performed`; `Worker NLM lock:
+  held_elsewhere`; `Worker cap: 2`; `Legacy worker.lock: shared (0.9
+  workers)`; `Active workers: 1/2`; `slot 0 host=aether pid=4159715 job=-`.
+- Worker service remained disabled/inactive (`LoadState=loaded`,
+  `ActiveState=inactive`, `UnitFileState=disabled`, `MainPID=0`); process scan
+  none; no timer/cron changes; no additional worker or active ref service.
+- `lt queue stats` exit 0 and readable with same counts/cap/active slot.
+  `batch_status.json` sha256/stat unchanged; full transcripts-root top-level
+  listing (45,126 entries) identical before/after with only
+  `batch_status.json` matching `batch_status*` (no compatibility JSON
+  publication). Queue state/keys manifests, per-state dirs, lock file
+  stats/inodes, counts, worker state and test-key absence identical
+  before/after (`"compare": "identical to before"`); no production queue
+  records or lock files created/modified/deleted.
+- Evidence includes `commands.tsv` exact commands/exit codes,
+  `entry-gate-result.txt`, `verify-result.txt`, pre/post config, mount,
+  batch-status, freeze/pipshow/pipx-metadata, queue manifests/audits,
+  `status_run_{1..5}.log` + `status-run-{1..5}.{ms,err}`, queue stats,
+  service/process/timer/cron/consumer logs. Nonzero exits in `commands.tsv`
+  are only expected systemctl assertions plus two corrected harness assertion
+  attempts (attempt 1 status log hyphen/underscore filename mismatch; attempt
+  2 queue-stats regex required trailing non-digit after line-ending `9634`);
+  production checks were healthy in both, no extra default status runs were
+  performed, and both false failures are preserved as
+  `failure-attempt{1,2}-harness-assertion.txt` plus `attempt1-harness-note.txt`.
+- Rollback was not triggered. No Aether upgrade, production test job, worker
+  activation, SSH/config change, service start/stop, system package/ROCm/NFS
+  change, queue repair/purge/retry/edit, tag, publication, or merge into
+  `main` occurred.
+
+### Files changed and next step
+
+- `.crules/tasks/wip/047-deploy-v0.10.0.md`: Nomnom entry/upgrade/verification
+  checkpoint added; task remains `wip`.
+- `HANDOFF.md`: this Nomnom checkpoint section.
+- No `src/`, `tests/`, dependency manifest, version file, or runbook change;
+  no raw config/binary artifacts committed. Task 047 checkpoint committed with
+  `chore(deploy): record verified Nomnom v0.10.0 checkpoint` on
+  `chore/deploy-v0.10.0`, pushed and remote SHA verified; local-only ignored
+  `.local-transcribe-wip` retained.
+- **Recommended next step:** coordinator review of this sanitized Nomnom
+  checkpoint; then Phase 3 Aether upgrade and the authorized controlled
+  end-to-end transcription test only under separate explicit instructions.
+  **STOP for coordinator review.**
