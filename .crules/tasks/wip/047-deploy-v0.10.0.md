@@ -3,7 +3,7 @@
 | Field | Value |
 |-------|-------|
 | **Task ID** | `DEPLOY-0100` |
-| **Status** | `wip` — Aether cutover acceptance test failed (empty transcript); Aether/Minion rolled back, Nomnom local rollback pending |
+| **Status** | `wip` — cutover aborted after failed acceptance test; Aether/Minion/Nomnom restored to original versions (Nomnom local rollback verified; STOP for coordinator review) |
 | **Branch** | `chore/deploy-v0.10.0` |
 | **Base / Expected main** | `06a6f8786ec2326b5b00261f853d16848d64c82c` |
 | **Candidate source** | `910937e75fbe68ba6e8b638d983d7da1f931d001` |
@@ -28,6 +28,11 @@ STOP and report readiness for Nomnom's local production upgrade.
 upgrade and verification also completed (see Nomnom section below). Minion and
 Nomnom are verified at `0.10.0`; Aether has not been upgraded; task 047 remains
 in `wip/`.
+
+**Rollback update (Nomnom, 2026-12-15):** after the failed Aether acceptance
+test, Nomnom local rollback restored the captured 0.9.0 tree and pipx metadata
+(see Nomnom rollback section below). All three hosts are restored to their
+original versions; task 047 remains in `wip/`.
 
 Non-actions until explicitly instructed at the stop boundary: no Nomnom remote
 upgrade or SSH access/config change; no Aether upgrade yet; no worker activation
@@ -409,9 +414,95 @@ evidence is in `BASE/evidence/rollback-20261215T1711Z/`.
   hosts are restored to intended versions. Do not retry/repair/purge the failed
   production record without separate authorization.
 
+### Nomnom local rollback — PASS (`RESULT.txt` `2026-12-15T17:37:30Z`)
+
+Coordinator accepted the deployment abort and authorized host-local Nomnom
+rollback. Branch `chore/deploy-v0.10.0` was fetched and verified at expected
+remote `1075bfbe146bb0dcc041454ef046f696930cb8b6`, then fast-forwarded
+(`Already up to date`); local-only ignored `.local-transcribe-wip` retained.
+
+Evidence root: `BASE/evidence/rollback-20261215T1730Z/` (`BASE` as above; 68
+`commands.tsv` entries; only expected `systemctl --user is-enabled` rc 1 and
+`is-active` rc 3 exits were nonzero). Pre-rollback gate PASS
+`pre-rollback-result.txt` `2026-12-15T17:33:53Z`; final `RESULT.txt`
+`ROLLBACK_PASS 2026-12-15T17:37:30Z`; no `failure.txt`.
+
+- **Artifacts and path guards:** verified rollback tree
+  `BASE/rollback-nomnom/local_transcribe-0.9.0-installed-tree.tar.gz` sha256
+  `a131dd5e23f49a4133682190dd0493faa7a998ceab42bf892d8a867e955b06bc`
+  (103 entries; only top dirs `local_transcribe/` and
+  `local_transcribe-0.9.0.dist-info/`, no absolute or `..` entries; 96 files in
+  `baseline-sha256.txt`, sha `cda25a15...`), captured `pipx_metadata.json`
+  sha256 `95ea8f0b2ea1537ceb1ebfa42386b90b2cba10fabb60466b68b051b2b65ce176`,
+  baseline freeze sha `3ff2662a...`, pipshow sha `8fcace3f...`, protected
+  config copy mode 600 sha `f5823f6c...`. Explicit resolved paths were
+  re-checked immediately before mutation (`realpath` of venv, site-packages,
+  rollback root; non-symlink 0.10 package/dist-info target paths; metadata
+  path; shim target/shebang). Logs: `rollback_artifacts.log`,
+  `tar_safety.log`, `path_guards_{1,2}.log`, `recheck_*.log`.
+- **Restore commands (exact sequence, exit 0):** removed only verified 0.10
+  targets `rm -rf -- "$SITE/local_transcribe" "$SITE/local_transcribe-0.10.0.dist-info"`,
+  extracted captured tree with
+  `tar -xzf "$ROLLBACK/local_transcribe-0.9.0-installed-tree.tar.gz" -C "$SITE"`,
+  restored metadata with
+  `cp -a "$ROLLBACK/pipx_metadata.json" "$PROD_VENV/pipx_metadata.json"`;
+  all other site-packages left untouched (`site_top_after`: 119 entries,
+  diff of other packages empty). Shim target
+  `/home/draeician/.local/bin/lt -> .../pipx/venvs/local-transcribe/bin/lt`
+  and captured shebang/content (`9515280e...`) unchanged.
+- **Version/baseline:** after restore `lt version` and `lt --version` both
+  `local-transcribe version 0.9.0`; `importlib.metadata` `0.9.0`; `pip show`
+  `Version: 0.9.0`; 0.9.0 dist-info restored, 0.10.0 absent. All 96 baseline
+  file hashes matched (`baseline_verify.log` and
+  `baseline_verify_after_cli.log`, 96 `: OK` each; baseline file-set diff
+  empty). `pip freeze` matched original `freeze-0.9.0.txt` exactly (55 lines,
+  empty diff); `pip show` matched original `pipshow-0.9.0.txt`; Python 3.12.3
+  and pipx 1.4.3 unchanged.
+- **Config/mount:** config sha256
+  `f5823f6c56aded237daba1e9c75029194f027458a4bb89fb585e1385929a3a87`
+  unchanged, mode 664 size 325 mtime unchanged and byte-identical to rollback
+  copy; semantics path/UUID/`expected_nfs_version: 3`/`max_workers: 2`/
+  transcripts root/`watch_legacy_pending: false` verified. NFSv3 mount
+  unchanged (`vers=3,hard,proto=tcp,local_lock=none`, addr
+  `192.168.22.17`); queue UUID
+  `8c6fc098-8cbe-41ae-9689-dd759797a582`.
+- **Queue/compat invariants:** pre/post queue audit identical
+  (`compare: "identical to before"`): counts pending 0, processing 0, retry
+  0, completed 9634, failed 259, cancelled 1816; keys 13513; state manifest
+  11,710 lines sha `05a9e054...`; keys manifest sha `a6811659...`; failed
+  production test record `failed/3ae4d3b8-f5c4-4ba5-9f6f-cfb72b1f006f.json`
+  preserved sha `e30a56f8...` (attempts 3/3, `transcription_failed`,
+  `'transcript' is empty`); reservation `keys/youtube__ScMzIvxBSi4.json`
+  preserved sha `a703b4cf...` (`current_execution_id` same, generation 1).
+  Lock stats/inodes unchanged (no lock created/deleted/modified):
+  `worker/worker.lock` 98 B ino 25973618, `slot-0.lock` 140 B ino 29108372,
+  `slot-1.lock` 143 B ino 29108387. `batch_status.json` sha
+  `d9151de18e48f783c2885509c8dc0566e23be812969c2f1d206dfbda01e5d00e`
+  unchanged (size 3,740,814, mtime unchanged); transcripts-root top-level
+  listing 45,126 entries identical, only `batch_status.json` matches
+  `batch_status*` (no compatibility JSON published).
+- **Service/worker state:** `local-transcribe-worker.service` remains
+  `disabled` (rc 1)/`inactive` (rc 3), `LoadState=loaded`,
+  `ActiveState=inactive`, `UnitFileState=disabled`, `MainPID=0`; no local
+  `local-transcribe`/`lt`/`ref-api`/`refwatch` process; no transcription
+  timer/cron; consumer scan `none` (manual producers remain suspended). Worker
+  state `aether-1683` host `aether` pid 1683 slot 0 active true current null
+  retained. No 0.9.0 `lt status` was run against production.
+- **Scope discipline:** no producer resume, test retry, re-upgrade, SSH
+  access/config change, service start/stop, Aether/Minion mutation, queue
+  edit, merge, tag, or publication; rollback artifacts preserved. Evidence
+  includes `pre-*`/`post-*`, `pre-queue/`, `post-queue/`,
+  `baseline_verify*.log`, `dependency_inventory_verify.log`,
+  `pipshow_verify.log`, `config_*`, `nfs_mount_after.log`,
+  `batch_status_after.log`, `output_root_after.log`, service/process/timer/
+  cron/consumer logs, and `commands.tsv`.
+
 ### Task state and next action
 
-No application code, dependency manifest, tag, publication, merge, system
-ROCm/NFS change, or unrelated config change was made. Branch
-`chore/deploy-v0.10.0` records this abort/rollback checkpoint; task remains in
-`wip/`. **STOP for coordinator review and Nomnom-local rollback coordination.**
+Nomnom local rollback is complete and verified; all three hosts are restored
+to their original versions. No application code, dependency manifest, tag,
+publication, merge, system ROCm/NFS change, or unrelated config change was
+made; rollback artifacts remain preserved and Nomnom manual producers remain
+suspended. Branch `chore/deploy-v0.10.0` records this checkpoint; task remains
+in `wip/` with local-only ignored `.local-transcribe-wip` retained. **STOP for
+coordinator review.**

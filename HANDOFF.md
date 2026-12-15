@@ -3559,3 +3559,101 @@ Updated `.crules/tasks/wip/047-deploy-v0.10.0.md`, `HANDOFF.md`, and
 or unrelated config change. Branch `chore/deploy-v0.10.0` retains the local-only
 ignored `.local-transcribe-wip` marker. **STOP for coordinator review and
 Nomnom-local rollback coordination.**
+
+## Task 047 / DEPLOY-0100 — Nomnom local rollback (ABORT recovery), 2026-12-15, OpenCode
+
+Coordinator accepted the deployment abort and authorized host-local Nomnom
+rollback. On host `nomnom`, branch `chore/deploy-v0.10.0` was fetched and
+verified at expected remote `1075bfbe146bb0dcc041454ef046f696930cb8b6`
+(`git ls-remote` matched and `git merge --ff-only origin/chore/deploy-v0.10.0`
+reported `Already up to date`). Local-only ignored `.local-transcribe-wip` was
+updated for the delegated rollback (UTC start `2026-12-15T17:24:37Z`) and
+retained; it was never staged, committed, or pushed.
+
+Evidence root: `BASE/evidence/rollback-20261215T1730Z/` on Nomnom (`BASE` =
+`/home/draeician/.local/share/local-transcribe/deploy-artifacts/20261215T0040Z-v0.10.0`).
+`commands.tsv` records 68 exact commands/exit codes; the only nonzero exits are
+the expected `systemctl --user is-enabled` rc 1 and `is-active` rc 3 assertions
+(before and after). `pre-rollback-result.txt` is
+`PRE_ROLLBACK_GATE_PASS 2026-12-15T17:33:53Z`; final `RESULT.txt` is
+`ROLLBACK_PASS 2026-12-15T17:37:30Z`; `failure.txt` is absent.
+
+### Nomnom rollback — PASS
+
+- **Pre-mutation verification:** confirmed `BASE/rollback-nomnom/` rollback
+  tarball `local_transcribe-0.9.0-installed-tree.tar.gz` sha256
+  `a131dd5e23f49a4133682190dd0493faa7a998ceab42bf892d8a867e955b06bc`
+  (size 371,505; 103 entries, only top dirs `local_transcribe/` and
+  `local_transcribe-0.9.0.dist-info/`, no absolute/`..` paths; 96 baseline file
+  hashes in `baseline-sha256.txt` sha `cda25a15...`), captured
+  `pipx_metadata.json` sha256
+  `95ea8f0b2ea1537ceb1ebfa42386b90b2cba10fabb60466b68b051b2b65ce176`,
+  baseline freeze `3ff2662a...`, baseline pipshow `8fcace3f...`, and
+  mode-600 config copy sha `f5823f6c...`. Re-checked explicit `realpath`
+  targets immediately before mutation: venv
+  `$HOME/.local/share/pipx/venvs/local-transcribe`, site-packages
+  `$PROD_VENV/lib/python3.12/site-packages`, rollback root, non-symlink 0.10
+  package/dist-info directories, metadata path, and `lt` shim
+  target/shebang. Production was 0.10.0 before rollback (CLI/metadata/pip show;
+  pre-rollback metadata sha `a0d6e494...`).
+- **Exact restore sequence (exit 0):** guarded
+  `rm -rf -- "$SITE/local_transcribe" "$SITE/local_transcribe-0.10.0.dist-info"`;
+  `tar -xzf "$ROLLBACK/local_transcribe-0.9.0-installed-tree.tar.gz" -C "$SITE"`;
+  `cp -a "$ROLLBACK/pipx_metadata.json" "$PROD_VENV/pipx_metadata.json"`.
+  Only verified 0.10 package/dist-info targets were removed; all other
+  site-packages were untouched (`site_top_after`: 119 entries; diff excluding
+  `local_transcribe`/dist-info entries empty). Shim target
+  `$HOME/.local/bin/lt -> .../pipx/venvs/local-transcribe/bin/lt` and captured
+  shebang/content (`9515280e...`) unchanged.
+- **Post-restore version/baseline:** `lt version` and `lt --version` both
+  `local-transcribe version 0.9.0`; `importlib.metadata` `0.9.0`; `pip show`
+  `Version: 0.9.0`; 0.9.0 dist-info present, 0.10.0 dist-info absent. All 96
+  baseline file hashes matched both before and after CLI invocation
+  (`baseline_verify.log`, `baseline_verify_after_cli.log`: 96 `: OK` each;
+  baseline file-set diff empty). Full `pip freeze` matched original
+  `freeze-0.9.0.txt` exactly (55 lines, empty diff); `pip show` matched
+  original `pipshow-0.9.0.txt`; Python 3.12.3 and pipx 1.4.3 unchanged.
+- **Configuration and NFS:** production config
+  `$HOME/.config/local-transcribe/config.yaml` sha256
+  `f5823f6c56aded237daba1e9c75029194f027458a4bb89fb585e1385929a3a87`
+  unchanged (mode 664, size 325, same mtime, byte-identical to protected
+  rollback copy); semantic config still production queue path, transcript
+  root, UUID `8c6fc098-8cbe-41ae-9689-dd759797a582`, `expected_nfs_version: 3`,
+  `max_workers: 2`, `watch_legacy_pending: false`. NFS mount unchanged:
+  `/opt/md2` NFSv3 `rw,noatime,vers=3,...,hard,...,proto=tcp,...,local_lock=none,addr=192.168.22.17`.
+- **Queue/compat invariants:** read-only pre/post queue audit compares
+  identical (`"compare": "identical to before"`): pending 0, processing 0,
+  retry 0, completed 9634, failed 259, cancelled 1816; keys 13513; state
+  manifest 11,710 lines sha `05a9e054...`; keys manifest sha `a6811659...`.
+  Failed production test record
+  `failed/3ae4d3b8-f5c4-4ba5-9f6f-cfb72b1f006f.json` preserved (sha
+  `e30a56f8...`, size 1,214, attempts 3/3, `transcription_failed`,
+  `'transcript' is empty`); reservation `keys/youtube__ScMzIvxBSi4.json`
+  preserved (sha `a703b4cf...`, size 268, same `current_execution_id`,
+  generation 1). Lock stats/inodes unchanged before/after (no lock files
+  created, deleted, or modified): `worker/worker.lock` 98 B ino 25973618,
+  `worker/slots/slot-0.lock` 140 B ino 29108372,
+  `worker/slots/slot-1.lock` 143 B ino 29108387. `batch_status.json` sha256
+  `d9151de18e48f783c2885509c8dc0566e23be812969c2f1d206dfbda01e5d00e`
+  unchanged (size 3,740,814, mtime unchanged); transcripts-root top-level
+  listing (45,126 entries) identical with only `batch_status.json` matching
+  `batch_status*` (no compatibility JSON publication). No queue records or
+  locks were edited.
+- **Worker/service/quiesce:** `local-transcribe-worker.service` remains
+  `disabled` (rc 1)/`inactive` (rc 3), `LoadState=loaded`,
+  `ActiveState=inactive`, `UnitFileState=disabled`, `MainPID=0`; process scan
+  `active_process_matches=none`; no transcription timer/cron; consumer scan
+  `none`; Nomnom manual producers remain suspended. Worker state
+  `aether-1683` host `aether` pid 1683 slot 0 active true current null
+  preserved. No 0.9.0 `lt status` was run against production.
+- **Scope discipline:** no producer resume, failed-test retry, re-upgrade,
+  SSH access/config change, service start/stop, Aether/Minion mutation, queue
+  edit, merge, tag, or publication; rollback artifacts retained.
+
+### Files changed and STOP
+
+Updated `.crules/tasks/wip/047-deploy-v0.10.0.md` (Nomnom rollback checkpoint;
+status remains `wip`) and `HANDOFF.md` (this section). No `src/`, `tests/`,
+dependency manifest, version file, runbook, raw config, tarball, or log artifact
+committed. Branch `chore/deploy-v0.10.0` retains the local-only ignored
+`.local-transcribe-wip` marker. **STOP for coordinator review.**
