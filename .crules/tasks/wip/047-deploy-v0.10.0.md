@@ -3,7 +3,7 @@
 | Field | Value |
 |-------|-------|
 | **Task ID** | `DEPLOY-0100` |
-| **Status** | `wip` — cutover aborted after failed acceptance test; Aether/Minion/Nomnom restored to original versions (Nomnom local rollback verified; STOP for coordinator review) |
+| **Status** | `wip` — cutover aborted after failed acceptance test; all three hosts restored to original versions; rollback recovery verified and production availability restored (recovery checkpoint; STOP for coordinator review) |
 | **Branch** | `chore/deploy-v0.10.0` |
 | **Base / Expected main** | `06a6f8786ec2326b5b00261f853d16848d64c82c` |
 | **Candidate source** | `910937e75fbe68ba6e8b638d983d7da1f931d001` |
@@ -33,6 +33,14 @@ in `wip/`.
 test, Nomnom local rollback restored the captured 0.9.0 tree and pipx metadata
 (see Nomnom rollback section below). All three hosts are restored to their
 original versions; task 047 remains in `wip/`.
+
+**Recovery update (Minion, 2026-12-15):** after coordinator acceptance of the
+Nomnom rollback checkpoint, Minion `ref-api.service` was started at
+`2026-12-15T18:44:47Z` and production availability was verified restored on the
+original versions (`MINION 0.8.1`, `AETHER 0.9.0`, Nomnom `0.9.0` per accepted
+checkpoint). This is a **successful rollback and recovery**, not a successful
+v0.10.0 deployment: the v0.10.0 cutover remains aborted after its acceptance
+test failed (see recovery section below). Task 047 remains in `wip/`.
 
 Non-actions until explicitly instructed at the stop boundary: no Nomnom remote
 upgrade or SSH access/config change; no Aether upgrade yet; no worker activation
@@ -497,12 +505,104 @@ Evidence root: `BASE/evidence/rollback-20261215T1730Z/` (`BASE` as above; 68
   `batch_status_after.log`, `output_root_after.log`, service/process/timer/
   cron/consumer logs, and `commands.tsv`.
 
+### Rollback recovery and restored production availability — PASS (`2026-12-15T18:44:47Z`)
+
+Coordinator approved the Nomnom rollback checkpoint, confirmed all three hosts
+are back to their original versions and accepted Nomnom rollback evidence, and
+authorized starting Minion `ref-api.service` to restore production
+availability. Branch `chore/deploy-v0.10.0` was fetched and verified at expected
+remote `773e1fffa5ae621536fe46ea7f4c6b06cdd7b739`; `git merge --ff-only
+origin/chore/deploy-v0.10.0` reported `Already up to date`; local HEAD matched
+the remote SHA. Local-only ignored `.local-transcribe-wip` was retained
+(never staged, committed, or pushed).
+
+Evidence root: `BASE/evidence/recovery-20261215T1841Z/` (`pre-start-verify.txt`,
+`ref-api-restore-verify.txt`, `post-start-live-activity.txt`; `BASE` as above).
+This recovery is distinguished from the v0.10.0 deployment: **v0.10.0
+deployment was NOT successful** (cutover aborted after the sole authorized
+end-to-end test produced an empty transcript and was preserved as failed); the
+rollback/recovery itself **succeeded** and restored original-version production
+availability. No retry, re-upgrade, package replacement, worker restart, queue
+repair, manual test, merge, tag, or publication was performed.
+
+- **Minion original-version verification:** CLI (`lt version`, `lt --version`),
+  `importlib.metadata`, and `pip show` all report `0.8.1`; installed
+  `local_transcribe` tree matches captured `rollback-minion-26/baseline-sha256.txt`
+  51/51 `: OK`, baseline bad 0; full `pip freeze` matches baseline exactly;
+  config unchanged at sha256
+  `bc415d3a99e39e42254aa942be1a857ae7e6e80a202a2c98ab0bca96daa22ab0`
+  (mode 664, size 150; original content without `max_workers`); `/opt/md2`
+  remains NFSv4.2 `vers=4.2,hard,tcp,local_lock=none`; no
+  `local-transcribe-worker.service` unit and no Minion worker process or lock
+  holder. Pre-start: `ref-api.service` inactive/dead (enabled), MainPID 0;
+  `refwatch.service` active/running/enabled PID 2176 since
+  `2026-12-10T08:21:51Z`.
+- **Aether original-version verification (read-only):** CLI/metadata/pip show
+  `0.9.0`; installed tree matches captured `rollback-aether/baseline-sha256.txt`
+  52/52 `: OK`, baseline bad 0; full `pip freeze` matches baseline exactly;
+  config unchanged at sha256
+  `e4d37bcddbc8a03471264cdcb7b57e470a072d4f33ff8e6972b75d34e1e5c299`
+  (mode 664, size 269); `/opt/md2` NFSv3 `vers=3,hard,tcp,local_lock=none`;
+  ROCm stack unchanged (`ctranslate2 4.8.3`, `rocm-sdk-core` and
+  `rocm-sdk-libraries-gfx1151` `7.13.0a20260515`, libhsa sha256
+  `97fbbeda...`). Worker active/running/enabled, MainPID 1683, started
+  `2026-12-15T17:13:13Z`, `NRestarts=0`, `Result=success`; shared
+  `worker.lock` and exclusive `slot-0.lock` held only by PID 1683; state
+  `aether-1683` slot 0 active true; journal since rollback restore shows only
+  startup/logging lines with **no ROCm/HIP/ABRT/OOM/GPU/traceback errors**, and
+  kernel GPU/OOM scan since 17:13 was clean.
+- **Queue identity and invariants before `ref-api` start:** queue UUID
+  `8c6fc098-8cbe-41ae-9689-dd759797a582`; counts pending 0, processing 0, retry
+  0, completed 9634, failed 259, cancelled 1816; preserved failed test record
+  `failed/3ae4d3b8-f5c4-4ba5-9f6f-cfb72b1f006f.json` sha256 `e30a56f8...`
+  (attempts 3/3, `transcription_failed`, `'transcript' is empty`); reservation
+  `keys/youtube__ScMzIvxBSi4.json` sha256 `a703b4cf...`; `batch_status.json`
+  sha256 `d9151de1...` unchanged (mode 664, size 3,740,814, mtime
+  `2026-12-11 10:37:44.690834657 +0000`); lock files preserved; only the
+  Aether restored worker was active. No older `lt status` command was run
+  against production and no production test job was submitted.
+- **`ref-api.service` restore (Minion):** `systemctl --user start
+  ref-api.service` exit 0 at `2026-12-15T18:44:47Z`; active/running/enabled,
+  MainPID 1811307, `Result=success`, `NRestarts=0`. `/health` returned HTTP 200
+  `{"status":"ok","version":"1.6.12b1.dev157+gce7329976"}` in 0.035 s. Original
+  environment `/home/draeician/.config/ref/ref-api.env` unchanged (sha256
+  `c74ef198...`, mode 600, size 286, mtime unchanged); process `REF_*`
+  environment matches the file exactly across its five keys
+  (`REF_LOCAL_TRANSCRIBE_LT`, `REF_LOCAL_TRANSCRIBE_QUEUE_DIR`,
+  `REF_LOCAL_TRANSCRIBE_QUEUE_UUID` with production UUID
+  `8c6fc098-8cbe-41ae-9689-dd759797a582`, `REF_TRANSCRIPT_RECONCILE_ENABLED`,
+  `REF_YOUTUBE_TRANSCRIPT_MODE` value `local_only`; no `YOUTUBE_API_KEY`
+  present). External `~/.local/bin/lt`
+  resolves to the pipx venv executable and reports `local-transcribe version
+  0.8.1`; ref-api's venv cannot import `local_transcribe` itself
+  (`find_spec("local_transcribe") is False`), confirming external-`lt` use.
+  Startup journal shows clean server startup and transcript reconciliation
+  started. `refwatch.service` remained active/running/enabled PID 2176 with
+  `NRestarts=0`.
+- **Post-start production behavior:** starting `ref-api` restored normal
+  production intake and the restored Aether 0.9.0 worker resumed consuming the
+  queue; this is expected restored availability, not an unauthorized queue
+  change and not a manual test (evidence `post-start-live-activity.txt`). At
+  `2026-12-15T18:52:19Z` live counts were pending 5, processing 1, retry 1,
+  completed 9637, failed 259, cancelled 1816: at least three newly submitted
+  normal jobs completed, one had a normal retryable yt-dlp download HTTP 403
+  rate-limit retry, and failed count stayed 259. Preserved failed test record
+  (`e30a56f8...`), reservation (`a703b4cf...`), and `batch_status.json`
+  (`d9151de1...`, stat unchanged) hashes remained identical; only the Aether
+  PID 1683 worker and expected shared/slot-0 locks were present; Aether
+  journal showed no ROCm/HIP/ABRT/OOM/GPU errors. No queue record/lock was
+  edited, no repair/purge/retry command was run, and no additional worker was
+  started.
+
 ### Task state and next action
 
-Nomnom local rollback is complete and verified; all three hosts are restored
-to their original versions. No application code, dependency manifest, tag,
-publication, merge, system ROCm/NFS change, or unrelated config change was
-made; rollback artifacts remain preserved and Nomnom manual producers remain
-suspended. Branch `chore/deploy-v0.10.0` records this checkpoint; task remains
-in `wip/` with local-only ignored `.local-transcribe-wip` retained. **STOP for
-coordinator review.**
+Rollback recovery is complete and verified: all three hosts are at their
+original versions (`Minion 0.8.1`, `Aether 0.9.0`, Nomnom `0.9.0`), production
+availability is restored (Minion `ref-api` and `refwatch` active, Aether
+restored 0.9.0 worker active, preserved failed test record intact), and the
+v0.10.0 deployment remains aborted/unsuccessful. No application code,
+dependency manifest, tag, publication, merge, system ROCm/NFS change, or
+unrelated config change was made; rollback and recovery artifacts remain
+preserved. Branch `chore/deploy-v0.10.0` records this recovery checkpoint; task
+remains in `wip/` with local-only ignored `.local-transcribe-wip` retained.
+**STOP for coordinator review.**

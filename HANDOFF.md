@@ -3657,3 +3657,100 @@ status remains `wip`) and `HANDOFF.md` (this section). No `src/`, `tests/`,
 dependency manifest, version file, runbook, raw config, tarball, or log artifact
 committed. Branch `chore/deploy-v0.10.0` retains the local-only ignored
 `.local-transcribe-wip` marker. **STOP for coordinator review.**
+
+## Task 047 / DEPLOY-0100 — Rollback recovery and restored production availability, 2026-12-15, OpenCode
+
+Coordinator approved the Nomnom rollback checkpoint, confirmed all three hosts
+were back to their original versions, accepted Nomnom rollback evidence, and
+authorized this recovery checkpoint to start Minion `ref-api.service` and
+restore production availability. On host `minion-26`, branch
+`chore/deploy-v0.10.0` was fetched and verified at expected remote
+`773e1fffa5ae621536fe46ea7f4c6b06cdd7b739`; `git merge --ff-only
+origin/chore/deploy-v0.10.0` reported `Already up to date` and local HEAD
+matched the remote SHA. Local-only ignored `.local-transcribe-wip` was
+retained and never staged, committed, or pushed.
+
+Evidence root: `BASE/evidence/recovery-20261215T1841Z/` on Minion (`BASE` =
+`/home/draeician/.local/share/local-transcribe/deploy-artifacts/20261215T0040Z-v0.10.0`),
+containing `pre-start-verify.txt`, `ref-api-restore-verify.txt`, and
+`post-start-live-activity.txt`. This is a **successful rollback recovery**, not
+a successful v0.10.0 deployment: the v0.10.0 cutover remains aborted because its
+sole authorized acceptance test failed with an empty transcript; the failed
+record was preserved unchanged. No further upgrade, package replacement, worker
+restart, queue repair, test submission, merge, tag, or publication was done.
+
+### Recovery verification — PASS
+
+- **Minion 0.8.1:** `lt version`, `lt --version`, `importlib.metadata`, and
+  `pip show` all report `0.8.1`; installed tree matches captured
+  `rollback-minion-26/baseline-sha256.txt` 51/51 `: OK` (0 bad); full
+  `pip freeze` matches baseline exactly; config sha256
+  `bc415d3a99e39e42254aa942be1a857ae7e6e80a202a2c98ab0bca96daa22ab0`
+  unchanged (mode 664, size 150, original content without `max_workers`);
+  `/opt/md2` remains NFSv4.2 `vers=4.2,hard,tcp,local_lock=none`; no
+  `local-transcribe-worker.service` unit, process, or lock holder. Pre-start
+  `ref-api.service` was inactive/dead (enabled, MainPID 0);
+  `refwatch.service` active/running/enabled PID 2176 since
+  `2026-12-10T08:21:51Z`.
+- **Aether 0.9.0 (read-only):** CLI/metadata/pip show `0.9.0`; installed tree
+  matches captured `rollback-aether/baseline-sha256.txt` 52/52 `: OK` (0 bad);
+  full `pip freeze` matches baseline; config sha256
+  `e4d37bcddbc8a03471264cdcb7b57e470a072d4f33ff8e6972b75d34e1e5c299`
+  unchanged (mode 664, size 269); `/opt/md2` NFSv3 unchanged; ROCm stack
+  unchanged (`ctranslate2 4.8.3`, `rocm-sdk-core` /
+  `rocm-sdk-libraries-gfx1151` `7.13.0a20260515`, libhsa sha256
+  `97fbbeda...`). Worker active/running/enabled MainPID 1683, started
+  `2026-12-15T17:13:13Z`, `NRestarts=0`, `Result=success`; shared
+  `worker.lock` and exclusive `slot-0.lock` held only by 1683; state
+  `aether-1683` slot 0 active true current null at pre-start check. Journal
+  since restore had only startup/logging lines with no ROCm/HIP/ABRT/OOM/GPU/
+  traceback errors; kernel GPU/OOM scan since 17:13 was clean.
+- **Queue invariants before start:** UUID
+  `8c6fc098-8cbe-41ae-9689-dd759797a582`; counts pending 0, processing 0, retry
+  0, completed 9634, failed 259, cancelled 1816; preserved failed test record
+  `failed/3ae4d3b8-f5c4-4ba5-9f6f-cfb72b1f006f.json` sha256 `e30a56f8...`
+  (attempts 3/3, `transcription_failed`, `'transcript' is empty`); reservation
+  `keys/youtube__ScMzIvxBSi4.json` sha256 `a703b4cf...`; `batch_status.json`
+  sha256 `d9151de18e48f783c2885509c8dc0566e23be812969c2f1d206dfbda01e5d00e`
+  unchanged (size 3,740,814, mtime `2026-12-11 10:37:44.690834657 +0000`);
+  lock files preserved; only Aether PID 1683 worker active. No older
+  `lt status` command was run against production; no production test job was
+  submitted.
+- **Minion `ref-api.service` restore:** `systemctl --user start ref-api.service`
+  exit 0 at `2026-12-15T18:44:47Z`; active/running/enabled, MainPID 1811307,
+  `Result=success`, `NRestarts=0`; startup journal clean and transcript
+  reconciliation started. `/health` HTTP 200
+  `{"status":"ok","version":"1.6.12b1.dev157+gce7329976"}` in 0.035 s.
+  Original `/home/draeician/.config/ref/ref-api.env` unchanged (sha256
+  `c74ef198...`, mode 600, size 286, mtime unchanged); process `REF_*`
+  environment matched the file exactly across its five keys
+  (`REF_YOUTUBE_TRANSCRIPT_MODE` value `local_only`,
+  `REF_LOCAL_TRANSCRIBE_LT` external `~/.local/bin/lt`,
+  `REF_LOCAL_TRANSCRIBE_QUEUE_DIR` production queue path,
+  `REF_LOCAL_TRANSCRIBE_QUEUE_UUID` `8c6fc098-8cbe-41ae-9689-dd759797a582`,
+  `REF_TRANSCRIPT_RECONCILE_ENABLED` true; no `YOUTUBE_API_KEY` present).
+  External `~/.local/bin/lt`
+  resolves to the pipx venv executable and reports `0.8.1`; ref-api venv
+  `find_spec("local_transcribe")` is `False` (external `lt`, not local import).
+  `refwatch.service` remained active/running/enabled PID 2176, `NRestarts=0`.
+- **Post-start live production behavior:** starting `ref-api` resumed normal
+  producer traffic (ref-api/refwatch clients) and the restored Aether 0.9.0
+  worker resumed consuming the queue; this is expected restored production
+  availability, not an unauthorized queue change or manual test
+  (`post-start-live-activity.txt`). By `2026-12-15T18:52:19Z` live counts were
+  pending 5, processing 1, retry 1, completed 9637, failed 259, cancelled 1816
+  (new normal jobs completed; one normal job had a retryable yt-dlp HTTP 403
+  rate-limit retry). Preserved failed test record (`e30a56f8...`), reservation
+  (`a703b4cf...`), and `batch_status.json` (`d9151de1...`, stat unchanged)
+  hashes remained identical; only Aether PID 1683 and expected shared/slot-0
+  locks were present; no ROCm/HIP/ABRT/OOM/GPU errors appeared. No queue record
+  or lock was edited and no repair/purge/retry was run.
+
+### Files changed and STOP
+
+Updated `.crules/tasks/wip/047-deploy-v0.10.0.md` (recovery checkpoint; status
+remains `wip`), `HANDOFF.md` (this section), and
+`docs/QUEUE_DESIGN_DECISIONS.md` (Decision Journal record). No `src/`, `tests/`,
+dependency manifest, version file, runbook, config, tarball, or log artifact was
+committed. Branch `chore/deploy-v0.10.0` retains the local-only ignored
+`.local-transcribe-wip` marker. **STOP for coordinator review.**

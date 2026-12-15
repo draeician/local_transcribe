@@ -1042,3 +1042,53 @@ producers quiesced. Minion `ref-api` and Nomnom manual producers must not
 resume until all three hosts are restored to intended versions (runbook step
 7). Do not retry/repair/purge the failed production record without separate
 authorization. STOP for coordinator review.
+
+## 32. Task 047 rollback recovery and restored production availability (DEPLOY-0100, 2026-12-15)
+
+**Decision.** After coordinator acceptance of the Nomnom rollback checkpoint
+and confirmation that all three hosts were back to original versions, complete
+the rollback recovery by verifying Minion 0.8.1 and Aether 0.9.0 state,
+preserving queue invariants, starting Minion `ref-api.service`, and confirming
+health and restored production availability. Record this as a **successful
+rollback recovery**, explicitly distinct from the **unsuccessful v0.10.0
+deployment**, which remains aborted after its sole authorized acceptance test
+produced an empty transcript. Task remains in `wip/`; no re-upgrade, package
+replacement, worker restart, queue repair, new test job, merge, tag, or
+publication was authorized or performed.
+
+**Verification and recovery result.** Branch `chore/deploy-v0.10.0` was verified
+at remote `773e1fffa5ae621536fe46ea7f4c6b06cdd7b739` (`Already up to date`,
+local HEAD matched) with local-only ignored `.local-transcribe-wip` retained.
+Evidence: `BASE/evidence/recovery-20261215T1841Z/`. Minion reported CLI/
+metadata 0.8.1, installed tree baseline 51/51 OK, full freeze matches baseline,
+original config `bc415d3a...` (size 150/mode 664; no `max_workers`), NFSv4.2
+unchanged, no worker unit/process/lock holder; `refwatch` active PID 2176.
+Aether reported CLI/metadata 0.9.0, baseline 52/52 OK, full freeze matches
+baseline, config `e4d37bcd...` (size 269/mode 664), NFSv3 unchanged, ROCm
+stack unchanged (`ctranslate2 4.8.3`, `rocm-sdk-core` and
+`rocm-sdk-libraries-gfx1151` `7.13.0a20260515`, libhsa `97fbbeda...`); restored
+0.9.0 worker active PID 1683 (`NRestarts=0`) holding only expected shared
+`worker.lock` + exclusive `slot-0.lock`, state `aether-1683` slot 0, journal
+clean of ROCm/HIP/ABRT/OOM/GPU errors. Queue UUID
+`8c6fc098-8cbe-41ae-9689-dd759797a582`, counts at pre-start (pending 0,
+processing 0, retry 0, completed 9634, failed 259, cancelled 1816), preserved
+failed test record `e30a56f8...`, reservation `a703b4cf...`, lock files, and
+`batch_status.json` `d9151de1...` were unchanged. No older `lt status` was run
+against production and no test job was submitted.
+
+**Restore and live availability.** Minion `ref-api.service` was started at
+`2026-12-15T18:44:47Z` (active/running/enabled, MainPID 1811307,
+`NRestarts=0`); `/health` returned HTTP 200 `status: ok`; original
+`ref-api.env` (`c74ef198...`) and process `REF_*` environment matched exactly;
+external `~/.local/bin/lt` reported 0.8.1 and ref-api's venv could not import
+`local_transcribe`; `refwatch` remained active PID 2176. Starting `ref-api`
+resumed normal producer traffic and restored 0.9.0 worker consumption (expected
+restored availability, not an unauthorized queue change or manual test): by
+`18:52:19Z` live counts were pending 5, processing 1, retry 1, completed 9637,
+failed 259, cancelled 1816, with new normal jobs completing and one normal
+retryable yt-dlp HTTP 403 rate-limit retry. Preserved failed test record,
+reservation, and `batch_status.json` hashes remained unchanged; only Aether
+PID 1683 and expected locks were present; no new ROCm/GPU errors or additional
+workers appeared. Production availability is restored at original versions
+(Minion 0.8.1, Aether 0.9.0, Nomnom 0.9.0 per accepted rollback checkpoint);
+the record remains in `wip/` for coordinator review and STOP.
