@@ -3086,3 +3086,106 @@ sanitized evidence. Coordinator then reviews residual constraints and
 authorizes a separate change window before any production execution. Do not
 move task out of `wip/`, merge, tag, deploy, restart workers, or modify
 production from this task.
+
+## Task 046 / DEPLOY-PREFLIGHT-0100 continuation — Nomnom-local §8 rehearsal PASS; task moved to review (2026-12-15, OpenCode)
+
+### Outcome: preflight complete, production cutover still unauthorized
+
+The delegated **Nomnom-local** runbook §8 rehearsal was executed locally on
+`nomnom` on 2026-12-15 by OpenCode — ArliAI DeepSeek (delegated Nomnom-local
+rehearsal only) and **PASSED**. Task 046 moves from `.crules/tasks/wip/` to
+`.crules/tasks/review/` for coordinator verification. Production cutover
+remains **not approved/authorized** and requires a separate explicit change
+window. No production upgrade, service/config change, worker activation,
+queue mutation, lock deletion, `batch_status.json` regeneration, SSH/config
+change, merge, tag, publish, release, or network package install was
+performed. The local-only `.local-transcribe-wip` marker is removed only after
+this branch is committed/pushed and remote verification is green.
+
+### Nomnom-local §8 evidence (sanitized; host-local under `nomnom:BASE/`, outside Git)
+
+- **Artifacts:** wheel sha256
+  `b0d6fd78cf9d71d2799084c5a95234771d1c52887da3d3581ded2eb927d330c6`, sdist
+  `07ee7e1316d95d0b8516f8cfefa8a6268e9851bdef81b6c4284125d10c4b2a82`,
+  `SHA256SUMS` `33d5cfa85578ebfbc2f14e645b167e6ee6968c268f3e7e57da2dcc73fbd1e86a`;
+  `sha256sum -c SHA256SUMS` both OK (`artifact-sha256-verification.log`).
+- **Read-only precheck (start 2026-12-15T13:07:55Z):** `lt version`/`--version`/
+  metadata/`pip show` 0.9.0; pipx 1.4.3; Python 3.12.3; worker service
+  `disabled` (exit 1) / `inactive` (exit 3); no active
+  local-transcribe/ref-api/refwatch processes; no transcription timer/cron;
+  `/opt/md2` NFSv3 `hard,tcp,local_lock=none`; config sha256
+  `f5823f6c56aded237daba1e9c75029194f027458a4bb89fb585e1385929a3a87`
+  (`mode=664`, `size=325`) with correct production queue path/UUID
+  `8c6fc098-8cbe-41ae-9689-dd759797a582` and `max_workers: 2`;
+  `batch_status.json` sha256
+  `d9151de18e48f783c2885509c8dc0566e23be812969c2f1d206dfbda01e5d00e`
+  (`mode=664`, `size=3740814`, mtime unchanged); queue counts pending 0,
+  processing 0, retry 0, completed 9634, failed 258, cancelled 1816; direct
+  expected test reservation keys absent; compatibility consumer scan `none`;
+  0.9.0 `lt status` was not run on production.
+- **Captured 0.9.0 baseline/backup (mode-0600 config copy outside Git):**
+  `rollback-nomnom/config.yaml` sha256 `f5823f6c...`;
+  `local_transcribe-0.9.0-installed-tree.tar.gz` sha256
+  `a131dd5e23f49a4133682190dd0493faa7a998ceab42bf892d8a867e955b06bc`;
+  `baseline-sha256.txt` 96 entries `sha256sum -c` OK (exit 0);
+  pipx metadata/shim/shebang/freeze/pip-show captured; production untouched.
+- **Isolated disposable-queue rehearsal PASS:** seeded isolated
+  `PIPX_HOME`/`HOME`/`XDG_*`/`TMPDIR` from production site-packages with
+  explicit path guards before every removal/replacement; offline `--no-deps
+  --no-index`. CLI `lt version`, `lt --version`, `pip show`, and
+  `importlib.metadata` matched at every stage: 0.9.0 -> 0.10.0 -> 0.9.0 ->
+  0.10.0; captured-tree hash checks passed at both 0.9.0 stages; non-
+  `local-transcribe` dependency inventories identical across baseline, 0.10
+  upgrade, 0.9 rollback, and final 0.10. Queue records: 0.9.0 enqueued
+  `ccccccccccc` (`ba11d0d4...`), 0.10.0 enqueued `ddddddddddd`
+  (`8a3b55e9...`), rolled-back 0.9.0 read 0.10 records and enqueued
+  `eeeeeeeeeee` (`baf7b0db...`), final 0.10.0 listed all 3 pending records.
+  Default 0.10.0 `lt status` exited 0, printed `Transcript validation: not
+  performed`, wrote no `batch_status.json`, and took 0.31 s / 0.30 s; explicit
+  `--validate --write-compat` wrote non-empty JSON (`dict 2` then `dict 3`;
+  sha256 `d8f72732...` / `a80bf56e...`). Isolated env removed after explicit
+  guards.
+- **Final production invariants (RESULT.txt PASS at 2026-12-15T13:08:17Z):**
+  `lt version`, `lt --version`, metadata, `pip show` all 0.9.0; installed tree
+  matches `baseline-sha256.txt`; `pipx_metadata.json` byte-identical to
+  baseline; config sha256/stat and parsed `max_workers: 2` unchanged; NFS mount
+  unchanged; worker service `disabled`/`inactive`; no active
+  local-transcribe/ref-api/refwatch processes; queue counts unchanged; shim/
+  shebang unchanged; `batch_status.json` sha256/stat unchanged; expected test
+  reservation keys absent. `commands.tsv` 270 commands; only nonzero exits are
+  the expected `systemctl is-enabled` (1) and `is-active` (3) checks, each
+  explicitly asserted; `failure.txt` empty.
+- **Harness note:** two earlier fail-fast local runner attempts failed before
+  the passing run (ANSI color grep; dependency-filter regex); production was
+  re-verified unchanged and failed isolated envs removed after path checks.
+  Logs preserved outside Git as
+  `BASE/evidence/nomnom-rehearsal-attempt{1,2}-failed-*`; the authoritative
+  passing run is `BASE/evidence/nomnom-rehearsal/`.
+
+### Files changed (docs/task/handoff only; no application code)
+
+- `.crules/tasks/review/046-deploy-preflight-v0.10.0.md` (moved from `wip/`):
+  status `review`, Nomnom §8 PASS evidence, runbook/task paths updated.
+- `HANDOFF.md`: this continuation section.
+- `docs/QUEUE_DESIGN_DECISIONS.md`: §30 Nomnom §8 PASS decision/evidence.
+- `docs/QUEUE_UPGRADE_v0.10.0_RUNBOOK.md`: §8 marked executed PASS with
+  sanitized results; Nomnom baseline/evidence/topology/residual-constraint
+  statuses updated; cutover still not authorized.
+
+### Verification gates (documentation/task-only branch delta)
+
+| Gate | Result |
+|------|--------|
+| Scope | Only task file rename `wip/ -> review/` plus `HANDOFF.md`, `docs/QUEUE_DESIGN_DECISIONS.md`, `docs/QUEUE_UPGRADE_v0.10.0_RUNBOOK.md`; no `src/`, `tests/`, or `pyproject.toml` change |
+| `git diff --check` (working tree + `HEAD`) | exit 0, clean |
+| Forbidden artifact check (raw config/binary/cert names in delta) | 0 hits (raw Nomnom config/tarball/logs remain outside Git) |
+| Secret scan (4 changed files; filename + content patterns) | 1 pre-existing non-secret false positive: existing task evidence line 289 documenting a null claim-token value; 0 real secret hits |
+| Task/HANDOFF/Journal/Runbook consistency | task in `review/` with `Status: review`; `HANDOFF` + Decision Journal §30 + runbook §8 PASS and baseline hash present |
+| WIP marker | `.local-transcribe-wip` present, ignored, never tracked; removed only after remote SHA verification |
+| Nomnom-local §8 rehearsal | **PASS** (`RESULT.txt` `2026-12-15T13:08:17Z`; host-local evidence/auth checks above) |
+
+Nomnom-local §8 rehearsal passed (evidence above; raw protected config copy and
+baseline tarball/evidence logs remain host-local outside Git). STOP for
+coordinator review of the Nomnom evidence and residual constraints; do not
+merge, tag, deploy, restart workers, or modify production from Task 046 without
+a separate authorized change window.

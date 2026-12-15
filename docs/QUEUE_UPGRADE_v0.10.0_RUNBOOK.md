@@ -5,11 +5,12 @@ procedure proven by isolated preflight rehearsals for Task 046
 (`DEPLOY-PREFLIGHT-0100`). It is **not** authorization to change production.
 Drae supplied the operator-verified **Nomnom** inventory: Nomnom is a 0.9.0
 manual producer only with `local-transcribe-worker.service` disabled. The
-former discovery blocker is cleared for planning, but the required Nomnom-local
-artifact verification/backup/isolated rehearsal (§8) has not yet been executed
-and a separate, explicitly authorized change window is still required. Do not
-execute any production step until the coordinator has verified the §8 evidence
-and opened that separate change window.
+former discovery blocker is cleared for planning, and the required Nomnom-local
+artifact verification/backup/isolated rehearsal (§8) was executed locally on
+Nomnom on 2026-12-15 and **PASSED** (Task 046 moved to `review/`). A separate,
+explicitly authorized change window is still required. Do not execute any
+production step until the coordinator has verified the §8 evidence and opened
+that separate change window.
 
 - Candidate: `local_transcribe 0.10.0` from
   `910937e75fbe68ba6e8b638d983d7da1f931d001`
@@ -36,19 +37,21 @@ Verify these hashes before any authorized execution:
 | Aether ROCm trees (host-local on Aether) `rocm-sdk-installed-trees-7.13.0a20260515.tar.zst` | `a250a5b881a203a0792f402ad7fc907fd78f144bba524946e1aed2045723d621`; keep production injected packages unchanged |
 | Aether libhsa runtime | `_rocm_sdk_core/lib/libhsa-runtime64.so.1` sha256 `97fbbeda0548d6b15b15956056a1fc4b3593acc5d3cbe15874225b0520aff2a5` |
 | Existing production `batch_status.json` | 3,740,814 bytes; sha256 `d9151de18e48f783c2885509c8dc0566e23be812969c2f1d206dfbda01e5d00e`; mtime `2026-12-11 10:37:44.690834657 +0000` |
-| Nomnom 0.9.0 rollback baseline | **not yet captured**; §8 creates `nomnom:BASE/rollback-nomnom/local_transcribe-0.9.0-installed-tree.tar.gz`, `baseline-sha256.txt`, pipx metadata, and protected config copy locally. Do not substitute Minion/Aether baselines. |
+| Nomnom 0.9.0 rollback baseline | Captured locally on Nomnom 2026-12-15 (§8): `nomnom:BASE/rollback-nomnom/local_transcribe-0.9.0-installed-tree.tar.gz` sha256 `a131dd5e23f49a4133682190dd0493faa7a998ceab42bf892d8a867e955b06bc`; `baseline-sha256.txt` 96 entries verified OK; pipx metadata; protected config copy mode 0600 with sha256 `f5823f6c56aded237daba1e9c75029194f027458a4bb89fb585e1385929a3a87`. Host-local; do not substitute Minion/Aether baselines. |
 | Aether restart-history evidence | `BASE/evidence/aether-worker-restarts.txt` sha256 `c71b3b9c...`; summary `0f49564a...`; components `76a43960...` (read-only, mirrored from Aether) |
 
 Evidence in `BASE/`: `dist/`, `gate/`, `nfs-lab/`, `rehearsal-minion/`,
 `rehearsal-aether/`, `rollback-minion-26/`, `rollback-aether/`,
-`rollback-compat-aether/`, `rollback-compat-minion/`, `evidence/`.
-Raw protected config copies, large ROCm tarball, and raw strace remain outside
-Git.
+`rollback-compat-aether/`, `rollback-compat-minion/`, `rollback-nomnom/`
+(host-local on Nomnom), `evidence/` including `evidence/nomnom-rehearsal/`
+(host-local on Nomnom). Raw protected config copies, large ROCm tarball, and raw
+strace remain outside Git.
 
 `BASE` means the staging root above. On Aether use the mirrored subset at the
-same path; the 848 MiB ROCm tarball is host-local on Aether. Nomnom does not
-yet have a captured `BASE` baseline; §8 must create it locally on Nomnom before
-including Nomnom in any authorized cutover.
+same path; the 848 MiB ROCm tarball is host-local on Aether. Nomnom now has a
+captured host-local `BASE` baseline and sanitized §8 evidence created locally
+on Nomnom on 2026-12-15 (Task 046 moved to `review/`); its raw protected config
+copy and baseline tarball remain outside Git.
 
 ## 2. Topology and hard constraints
 
@@ -56,7 +59,7 @@ including Nomnom in any authorized cutover.
 |------|-----------------|------|-------------|-------------|
 | `minion-26` | `lt 0.8.1` from `b3cf22ee5da337fab9dcd37fb97506f5beab012b`, Python 3.14.4 | Producer only (`ref-api.service` invokes external `~/.local/bin/lt queue add`); no local-transcribe worker unit | `/opt/md2` = `depot.draeician.com:/mnt/tank/md2` **NFSv4.2** (`vers=4.2,local_lock=none,hard,tcp`); config `expected_nfs_version: 3` | Producer commands work on NFSv4.2; `queue path`/worker/doctor mount validation report the expected NFS version mismatch. Do **not** start a worker on Minion, do not change mounts or `expected_nfs_version`. |
 | `aether` | `lt 0.9.0` from `42d12b251db1f5aea004d3208dc6b9adabbf5713`, Python 3.13.7, injected ROCm | Worker; `local-transcribe-worker.service` (`lt worker run --standby`), slot 0, PID 4159715 at preflight | `/opt/md2` = `depot.draeician.com:/mnt/tank/md2` **NFSv3** (`vers=3,local_lock=none,hard,tcp`); config `max_workers: 2`, `expected_server`/`expected_export` set, `watch_legacy_pending: false` | Worker requires validated NFSv3. Preserve injected packages `ctranslate2 4.8.3`, `rocm-sdk-core 7.13.0a20260515`, `rocm-sdk-libraries-gfx1151 7.13.0a20260515`. |
-| `nomnom` | `lt 0.9.0` under pipx, Python 3.12.3, pipx 1.x; ref-cli installed; operator inventory accepted | **Manual producer only**: no running worker; `local-transcribe-worker.service` **disabled**; no active ref-api/refwatch; no transcription timer/cron | `/opt/md2` **NFSv3 hard/TCP**; production queue path/UUID correct | `queue.max_workers: 2`; **never start/enable worker**; worker stays disabled across upgrade/rollback; §8 captures local baseline and isolated rehearsal before cutover; operator/agent must quiesce any manual `lt` writer during the window |
+| `nomnom` | `lt 0.9.0` under pipx, Python 3.12.3, pipx 1.4.3; ref-cli installed; operator inventory verified locally and §8 rehearsal **PASS** 2026-12-15 | **Manual producer only**: no running worker; `local-transcribe-worker.service` **disabled**; no active ref-api/refwatch; no transcription timer/cron | `/opt/md2` **NFSv3 hard/TCP**; production queue path/UUID correct | `queue.max_workers: 2`; **never start/enable worker**; worker stays disabled across upgrade/rollback; §8 local baseline and isolated rehearsal captured/passed; local manual producer must be quiesced during the window |
 
 Queue: `/opt/md2/music/youtube/transcripts/transcription-queue`, UUID
 `8c6fc098-8cbe-41ae-9689-dd759797a582`. Queue `created_by: nomnom`. Never delete
@@ -154,14 +157,16 @@ against restored/older versions with production gates enforcing idle windows:
 ## 3. Entry gate (all must be true before any mutation)
 
 1. **Nomnom ready for manual-producer upgrade:** operator-supplied inventory
-   accepted (0.9.0 manual producer only, worker disabled/inactive, no active
-   ref-api/refwatch or timer/cron, NFSv3 hard/TCP, correct queue path/UUID,
-   `max_workers: 2`), **plus** completed §8 Nomnom-local artifact
-   verification/baseline backup/isolated upgrade-rollback-re-upgrade evidence
-   in `nomnom:BASE/rollback-nomnom/` and sanitized results returned to the
-   coordinator, **plus** a local manual-producer quiescence commitment for the
-   window (no active `lt`/ref-cli writer). If §8 evidence is missing or any
-   §8 check failed: **STOP**.
+   verified by the completed §8 local precheck (0.9.0 manual producer only,
+   worker disabled/inactive, no active ref-api/refwatch or timer/cron, NFSv3
+   hard/TCP, correct queue path/UUID, `max_workers: 2`; §8 PASS 2026-12-15),
+   **plus** completed §8 Nomnom-local artifact verification/baseline backup/
+   isolated upgrade-rollback-re-upgrade evidence in
+   `nomnom:BASE/rollback-nomnom/` and sanitized results in
+   `nomnom:BASE/evidence/nomnom-rehearsal/` returned to the coordinator,
+   **plus** a local manual-producer quiescence commitment for the window (no
+   active `lt`/ref-cli writer). If §8 evidence is missing or any §8 check
+   failed: **STOP**.
 2. **Separate change-window authorization** recorded for production pipx
    changes on Minion/Aether/Nomnom, Minion `ref-api` quiesce, Nomnom manual
    producer quiesce, and Aether worker stop/start. No merge/tag/deploy is
@@ -465,14 +470,15 @@ summaries only in Git if needed):
 
 ## 7. Residual constraints and coordinator decisions
 
-- **Nomnom status:** operator inventory accepted (0.9.0 manual producer only,
-  Python 3.12.3/pipx, ref-cli installed, no running worker, worker service
-  disabled, no active ref-api/refwatch or timer/cron, NFSv3 hard/TCP, correct
-  queue path/UUID, `max_workers: 2`); no longer an unresolved discovery
-  blocker. The §8 local baseline/rehearsal has **not yet been executed**;
-  task stays `wip/` with local-only WIP marker until its evidence is reviewed
-  and coordinator approves a change window. Nomnom is **manual producer
-  only**; never enable/start its worker.
+- **Nomnom status:** operator inventory verified locally by §8 (0.9.0 manual
+  producer only, Python 3.12.3/pipx 1.4.3, ref-cli installed, no running
+  worker, worker service disabled/inactive, no active ref-api/refwatch or
+  timer/cron, NFSv3 hard/TCP, correct queue path/UUID, `max_workers: 2`); no
+  longer an unresolved discovery blocker. The §8 local baseline/rehearsal was
+  executed locally on Nomnom on 2026-12-15 and **PASSED**; Task 046 moved to
+  `review/` for coordinator verification and cutover still requires a separate
+  authorized change window. Nomnom is **manual producer only**; never
+  enable/start its worker.
 - **Minion NFSv4.2 producer-only:** accepted in principle from prior task 043;
   keep `expected_nfs_version: 3` as worker-role guard; producer commands work
   on NFSv4.2 lab queue; do not start worker there or alter mounts/config.
@@ -505,17 +511,70 @@ summaries only in Git if needed):
 - **No production test job** is authorized by this runbook; any post-cutover
   producer verification must be separately scoped.
 
-## 8. Nomnom-local procedure — artifact verification, backup, isolated upgrade/rollback/re-upgrade (not yet executed)
+## 8. Nomnom-local procedure — artifact verification, backup, isolated upgrade/rollback/re-upgrade (executed PASS 2026-12-15)
 
-**Not yet executed.** Minion/Aether have no authorized Nomnom SSH access, so
-Drae or a local OpenCode agent with Nomnom access must run this on Nomnom.
-Do **not** modify SSH configuration/keys, enable/start `local-transcribe-worker.service`,
-write to the production queue, install from network/indexes, or edit production
-config with this procedure. Expected invariants: Nomnom is a 0.9.0 manual
-producer only, Python 3.12.3/pipx, ref-cli installed, worker service
-disabled/inactive, no active ref-api/refwatch or transcription timer/cron,
-NFSv3 hard/TCP, correct production queue path/UUID, `queue.max_workers: 2`,
-Aether sole active worker. Stop and report if any invariant differs.
+**Executed locally on Nomnom on 2026-12-15 — PASS.** The delegated local
+OpenCode agent ran §§8.1–8.4 on Nomnom (`nomnom`) using the procedure below;
+sanitized evidence is in `nomnom:BASE/evidence/nomnom-rehearsal/` and the
+host-local baseline in `nomnom:BASE/rollback-nomnom/`. Task 046 moved to
+`review/`; the procedure is retained for reproducibility, and production
+cutover is still **not authorized**. Minion/Aether have no authorized Nomnom SSH
+access, so any re-run must happen locally on Nomnom. Do **not** modify SSH
+configuration/keys, enable/start `local-transcribe-worker.service`, write to
+the production queue, install from network/indexes, or edit production config
+with this procedure. Expected invariants: Nomnom is a 0.9.0 manual producer
+only, Python 3.12.3/pipx, ref-cli installed, worker service disabled/inactive,
+no active ref-api/refwatch or transcription timer/cron, NFSv3 hard/TCP, correct
+production queue path/UUID, `queue.max_workers: 2`, Aether sole active worker.
+Stop and report if any invariant differs.
+
+### 8.0 Execution result (2026-12-15, PASS)
+
+- Precheck start `2026-12-15T13:07:55Z`; final `RESULT.txt` **PASS** at
+  `2026-12-15T13:08:17Z`; `commands.tsv` 270 logged commands, only nonzero
+  exits are expected `systemctl is-enabled` (1) / `is-active` (3) assertions;
+  `failure.txt` empty.
+- Staged artifacts verified on Nomnom: wheel
+  `b0d6fd78cf9d71d2799084c5a95234771d1c52887da3d3581ded2eb927d330c6`, sdist
+  `07ee7e1316d95d0b8516f8cfefa8a6268e9851bdef81b6c4284125d10c4b2a82`,
+  `SHA256SUMS` `33d5cfa85578ebfbc2f14e645b167e6ee6968c268f3e7e57da2dcc73fbd1e86a`;
+  `sha256sum -c SHA256SUMS` OK.
+- Precheck confirmed 0.9.0 (`lt version`/`--version`/metadata/`pip show`),
+  pipx 1.4.3, Python 3.12.3, worker service disabled/inactive, no active
+  local-transcribe/ref-api/refwatch processes, no transcription timer/cron,
+  NFSv3 hard/TCP, production config sha256
+  `f5823f6c56aded237daba1e9c75029194f027458a4bb89fb585e1385929a3a87` with
+  correct path/UUID/`max_workers: 2`, `batch_status.json` sha256
+  `d9151de18e48f783c2885509c8dc0566e23be812969c2f1d206dfbda01e5d00e`
+  unchanged, queue counts pending 0/processing 0/retry 0/completed 9634/
+  failed 258/cancelled 1816, expected test reservation keys absent,
+  compatibility consumer scan `none`; 0.9.0 `lt status` was not run on
+  production.
+- Baseline captured mode 0600 host-local: config copy sha256
+  `f5823f6c...`; installed tree tarball sha256
+  `a131dd5e23f49a4133682190dd0493faa7a998ceab42bf892d8a867e955b06bc`;
+  `baseline-sha256.txt` 96 entries verified OK exit 0; pipx metadata/shim/
+  shebang/freeze/pipshow captured.
+- Isolated disposable-queue rehearsal passed 0.9.0 -> 0.10.0 -> 0.9.0 ->
+  0.10.0: CLI/metadata/pip-show versions matched at every stage; captured-tree
+  hash checks passed at both 0.9.0 stages; non-`local-transcribe` dependency
+  inventories identical at all stages; 0.9.0/0.10.0/0.9.0 enqueued
+  `ccccccccccc`/`ddddddddddd`/`eeeeeeeeeee` and all 3 pending records were
+  readable by final 0.10.0; default 0.10.0 status wrote no
+  `batch_status.json` and reported `Transcript validation: not performed`
+  (0.31 s / 0.30 s); explicit `--validate --write-compat` wrote non-empty JSON
+  (`dict 2` then `dict 3`, sha256 `d8f72732...` / `a80bf56e...`); isolated env
+  removed after explicit path guards.
+- Final production invariants unchanged: 0.9.0 CLI/metadata/`pip show`;
+  installed tree matches `baseline-sha256.txt`; `pipx_metadata.json` identical;
+  config sha256/stat unchanged; NFS unchanged; worker service disabled/inactive;
+  no active processes; queue counts unchanged; `batch_status.json` sha256/stat
+  unchanged; shim/shebang unchanged; expected test reservation keys absent.
+- Two earlier fail-fast harness attempts failed in local runner logic (ANSI
+  color grep; dependency-filter regex) before the passing run; production was
+  re-verified unchanged and failed isolated envs were removed after path guards.
+  Their logs remain outside Git under
+  `nomnom:BASE/evidence/nomnom-rehearsal-attempt{1,2}-failed-*`.
 
 Set paths locally on Nomnom (record actual values):
 

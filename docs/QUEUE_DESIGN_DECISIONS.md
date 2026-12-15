@@ -899,3 +899,80 @@ coordinator, review residual constraints (manual-producer quiescence,
 ROCm/OOM restart risk, 0.8.1 status write hazard, stale queue metadata), and
 only then authorize a separate production change window. Do not merge, tag,
 publish, deploy, restart workers, or modify production from Task 046.
+
+## 30. Nomnom-local §8 rehearsal passed; task 046 moved to review, cutover still unauthorized (DEPLOY-PREFLIGHT-0100, 2026-12-15)
+
+**Decision.** Accept the Nomnom-local runbook §8 rehearsal as **PASS** and move
+Task 046 from `wip/` to `review/` for coordinator verification. Production
+cutover remains **not approved and not authorized**; a separate explicit change
+window is still required. The delegated Nomnom-local rehearsal was executed
+locally on `nomnom` by OpenCode — ArliAI DeepSeek on 2026-12-15; no production
+package, config, service, mount, SSH, queue, or compatibility artifact was
+changed on any host. No merge, tag, publish, deploy, or worker activation was
+performed.
+
+**Evidence (sanitized; host-local under `nomnom:BASE/`, outside Git).**
+
+- **Artifacts verified on Nomnom:** wheel sha256
+  `b0d6fd78cf9d71d2799084c5a95234771d1c52887da3d3581ded2eb927d330c6`,
+  sdist `07ee7e1316d95d0b8516f8cfefa8a6268e9851bdef81b6c4284125d10c4b2a82`,
+  `SHA256SUMS` `33d5cfa85578ebfbc2f14e645b167e6ee6968c268f3e7e57da2dcc73fbd1e86a`;
+  `sha256sum -c SHA256SUMS` both OK.
+- **Read-only precheck matched invariants:** `lt version`/`--version`/
+  `importlib.metadata`/`pip show` all 0.9.0; pipx 1.4.3; Python 3.12.3; worker
+  service `disabled` (exit 1) / `inactive` (exit 3); no active
+  local-transcribe/ref-api/refwatch processes; no transcription timer/cron;
+  `/opt/md2` NFSv3 `hard,tcp,local_lock=none`; correct production queue
+  path/UUID (`8c6fc098-8cbe-41ae-9689-dd759797a582`, `created_by: nomnom`) and
+  `max_workers: 2`; config sha256
+  `f5823f6c56aded237daba1e9c75029194f027458a4bb89fb585e1385929a3a87`
+  unchanged; `batch_status.json` sha256
+  `d9151de18e48f783c2885509c8dc0566e23be812969c2f1d206dfbda01e5d00e`
+  unchanged; queue counts pending 0, processing 0, retry 0, completed 9634,
+  failed 258, cancelled 1816; direct expected test reservation keys absent;
+  compatibility consumer scan `none`; 0.9.0 `lt status` was not run on
+  production.
+- **0.9.0 baseline captured host-local (outside Git):** protected config copy
+  mode 0600 (`rollback-nomnom/config.yaml`), installed tree tarball sha256
+  `a131dd5e23f49a4133682190dd0493faa7a998ceab42bf892d8a867e955b06bc`,
+  `baseline-sha256.txt` 96 entries verified OK (exit 0), pipx metadata, shim,
+  shebang, freeze, and pip-show captured.
+- **Isolated rehearsal PASS:** disposable `PIPX_HOME`/`HOME`/`XDG_*`/`TMPDIR`
+  and disposable queue; explicit path guards before every removal/replacement;
+  `--no-deps --no-index`; staged from a read-only copy. CLI `lt version`,
+  `lt --version`, `pip show`, and `importlib.metadata` matched at every stage:
+  0.9.0 -> 0.10.0 -> 0.9.0 -> 0.10.0; captured-tree hash checks passed at both
+  0.9.0 stages; non-`local-transcribe` dependency inventories identical across
+  all stages. 0.9.0 enqueued `ccccccccccc` (`ba11d0d4...`), 0.10.0 enqueued
+  `ddddddddddd` (`8a3b55e9...`), rolled-back 0.9.0 read 0.10 records and
+  enqueued `eeeeeeeeeee` (`baf7b0db...`), and final 0.10.0 listed all 3 pending
+  records. Default 0.10.0 `lt status` exited 0, wrote **no** `batch_status.json`,
+  reported `Transcript validation: not performed`, and took 0.31 s / 0.30 s;
+  explicit `--validate --write-compat` wrote non-empty JSON (`dict 2` then
+  `dict 3`; sha256 `d8f72732...` / `a80bf56e...`). Isolated env removed after
+  explicit guards.
+- **Final production invariants unchanged:** 0.9.0 CLI/metadata/`pip show`;
+  installed tree matches `baseline-sha256.txt`; production `pipx_metadata.json`
+  identical; config sha256/stat and `max_workers: 2` unchanged; NFS mount
+  unchanged; worker service disabled/inactive; no active
+  local-transcribe/ref-api/refwatch processes; queue counts unchanged;
+  shim/shebang unchanged; `batch_status.json` sha256/stat unchanged; expected
+  test reservation keys absent. `commands.tsv` has 270 logged commands; only
+  nonzero exits are the expected `systemctl is-enabled`/`is-active` checks
+  (1/3), each asserted; `failure.txt` empty; `RESULT.txt` PASS. No SSH/config/
+  node change and no network package install.
+- **Harness note:** two earlier local runner attempts failed fast before the
+  passing run (ANSI color grep and dependency-filter regex issues), with
+  production re-verified unchanged and failed isolated envs removed after
+  path guards; logs preserved as `evidence/nomnom-rehearsal-attempt{1,2}-failed-*`.
+  The authoritative passing run is `evidence/nomnom-rehearsal/`.
+
+**Consequences.** All preflight rehearsals (Minion, Aether, real NFSv3
+cross-host lab, rollback compatibility, and Nomnom-local §8) are now passed
+and recorded. Task 046 is in `review/` pending coordinator verification of the
+Nomnom evidence and residual constraints (Nomnom manual-producer quiescence,
+`queue.max_workers: 2` standardization proposal, Minion NFSv4.2 producer-only,
+historical Aether ROCm/OOM restart risk, 0.8.1 status compatibility-write
+hazard, rollback semantics, stale queue metadata). Production remains 0.9.0 on
+Nomnom/Aether and 0.8.1 on Minion; cutover still requires a separate authorized
+change window before any production execution.
