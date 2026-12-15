@@ -2903,3 +2903,357 @@ in the prior corrections.
   commits and the closure commit. Final merge/cleanup hashes are reported in the
   session completion report; no tag, publish, deploy, production upgrade,
   worker restart, or production queue record change was performed.
+
+## Task 046 / DEPLOY-PREFLIGHT-0100 — v0.10.0 production upgrade preflight (BLOCKED), 2026-12-15, OpenCode
+
+### Outcome: BLOCKED — no production change authorized or performed
+
+Task 046 remains in `wip/` with the local-only `.local-transcribe-wip` marker.
+All executable technical gates passed, but required three-host discovery cannot
+verify **Nomnom**: SSH from both Minion and Aether returns
+`draeician@nomnom: Permission denied (publickey,password).` (exit 255). DNS
+resolves `nomnom.draeician.com` (`192.168.22.50`) and Tailscale lists
+`100.69.237.110 nomnom`, but no authorized key/config exists on the inspected
+hosts. Minion SSH config has no Nomnom alias. The production queue has stale
+`worker/slots/slot-1.lock` metadata claiming Nomnom PID 1434777 from
+2026-11-20 (lock not currently held) and `queue.id` `created_by: nomnom`, so
+Nomnom's `lt` install, worker/producer activity, config, and `batch_status.json`
+consumers cannot be ruled out. Fail closed.
+
+### Preflight evidence completed (all sanitized Git changes are docs/task only)
+
+Staging root on Minion:
+`/home/draeician/.local/share/local-transcribe/deploy-artifacts/20261215T0040Z-v0.10.0/`
+(outside Git; raw config copies/ROCm tarball/raw strace stay outside Git).
+Full record: `.crules/tasks/wip/046-deploy-preflight-v0.10.0.md`; runbook:
+`docs/QUEUE_UPGRADE_v0.10.0_RUNBOOK.md`; Decision Journal §28.
+
+- Candidate built from clean `git archive 910937e75fbe68ba6e8b638d983d7da1f931d001`
+  using offline tools: wheel `b0d6fd78cf9d71d2799084c5a95234771d1c52887da3d3581ded2eb927d330c6`,
+  sdist `07ee7e1316d95d0b8516f8cfefa8a6268e9851bdef81b6c4284125d10c4b2a82`;
+  all 44 wheel `.py` files match commit; dependencies unchanged.
+- Clean-tree gate on `910937e`: targeted status tests **34 passed**; full suite
+  **413 passed, 12 skipped**; canonical Ruff 0.17.6 **All checks passed**;
+  compileall exit 0; offline build exit 0.
+- Fresh rollback baselines captured on both hosts: Minion 0.8.1 installed tree
+  `d4ef974bbe7952c41007f8a25a1db6343d32ea2149a38aac77c88d597a533aaf`
+  (provenance matches `b3cf22ee5da337fab9dcd37fb97506f5beab012b`); Aether 0.9.0
+  installed tree `00b715efe3a72a06c09b11e5301ea7bf9552dce531bc7b300266973d995f5b70`
+  (matches `42d12b251db1f5aea004d3208dc6b9adabbf5713`); Aether injected ROCm
+  `ctranslate2 4.8.3`, `rocm-sdk-core`/`rocm-sdk-libraries-gfx1151`
+  `7.13.0a20260515`, libhsa sha256 `97fbbeda...`; protected config copies mode
+  0600 and original config hashes captured (Minion `bc415d3a...`, Aether
+  `e4d37bcd...`).
+- Isolated offline pipx rehearsal passed upgrade -> rollback -> re-upgrade with
+  captured-tree hash verification on both hosts. Minion 0.8.1 -> 0.10.0 ->
+  0.8.1 -> 0.10.0 exercised queue CLI/status/compat and real ref-api venv
+  external `lt` producer path. Aether 0.9.0 -> 0.10.0 -> 0.9.0 -> 0.10.0
+  preserved ROCm and passed local GPU transcription at every stage
+  (`gpu_backend=amd-rocm`, one GPU, non-empty transcript) while production
+  worker PID 4159715/config hash stayed untouched on a disposable queue.
+- Real NFSv3 cross-host lab passed: 0.8.1 exclusive lock mutually excludes
+  0.9/0.10 shared/slot workers; 0.9/0.10 shared/slot workers coexist; per-job
+  claims block competing claims/recovery while held; post-SIGKILL recovery
+  honors `max_attempts` (retry vs failed) and clears token/lease; lock files
+  retained. Minion pytest NFS lab 11 passed. Minion NFSv4.2 producer lab passed
+  (producer CLI works; `queue path` reports expected NFS version mismatch);
+  Minion remains producer-only, do not change mounts/config or start worker.
+- Candidate 0.10 default status on production queue read-only: 5 runs
+  0.680-0.725 s (median 0.703 s); strace showed 1 directory open per state dir,
+  **0 execution JSON opens/stats**, 0 writes/renames, no `batch_status.json`
+  access/write; sha256 stayed `d9151de18e48f783c2885509c8dc0566e23be812969c2f1d206dfbda01e5d00e`;
+  only existing lock paths probed with no metadata change; output reports
+  `Transcript validation: not performed` and active slot 0 aether PID 4159715.
+- Production observation: Minion `lt 0.8.1`, `ref-api` PID 2188 active,
+  `refwatch` PID 2176, no local-transcribe worker unit; Aether `lt 0.9.0`,
+  worker service active/enabled PID 4159715 (`NRestarts=30`), slot 0,
+  `max_workers: 2`. No accessible `batch_status.json`/`lt status` consumer
+  found on Minion/Aether; Nomnom unknown. Hidden stale 0-byte
+  `.9e27...tmp.nomnom...` file in `processing/` and stale slot-1 lock metadata
+  remain untouched. Production worker independently completed its pre-existing
+  retry job during observation (completed 9632 -> 9634); no test key touched
+  production.
+
+### Documentation audit (reported only; app docs not edited)
+
+`SPEC-queue.md` still has single-exclusive-worker/no-multi-active assumptions
+and lacks shared lock/slot/claim/lease semantics in many sections though §15.5
+status is updated; `project_spec.md` says no multi-active workers;
+`AGENTS.md` says sole NLM lock holder/exclusive ownership; `docs/QUEUE_OPERATOR.md`
+still assumes Aether and Nomnom worker hosts and only covers 0.8->0.9 not
+0.8.1->0.10.0 or 0.10 status defaults; early `docs/QUEUE_DESIGN_DECISIONS.md`
+sections need supersession notes. README/QUICK_REFERENCE status flag docs are
+consistent.
+
+### Blocker and next action
+
+Nomnom read-only verification or an explicit coordinator scope decision is
+required. Do not modify SSH keys/config, services, pipx, mounts/config, or
+production queue from this task. After clearance, coordinator reviews residual
+constraints and authorizes a separate production window; only then may the
+proposed runbook be executed. No merge/tag/publish/deploy/worker restart/
+production pipx change occurred.
+
+## Task 046 / DEPLOY-PREFLIGHT-0100 continuation — Nomnom inventory accepted; rollback compatibility and restart analysis (WIP), 2026-12-15, OpenCode
+
+### Status and scope
+
+Task 046 remains in `wip/` with the local-only `.local-transcribe-wip` marker.
+No production upgrade, service/config change, worker activation, queue
+mutation, lock deletion, `batch_status.json` regeneration, merge, tag, publish,
+or release was performed. Previous preflight evidence at commit `847d7c2` is
+preserved.
+
+Drae supplied the operator-verified Nomnom inventory: **0.9.0 manual producer
+only**, Python 3.12.3/pipx, ref-cli installed, **no running worker**,
+`local-transcribe-worker.service` **disabled**, no active ref-api/refwatch, no
+transcription timer/cron, NFSv3 hard/TCP, correct production queue path/UUID,
+`queue.max_workers: 2`; Aether is the sole active production transcription
+worker. The former SSH/Nomnom discovery blocker is cleared for planning. Nomnom
+is included in the proposed 0.10.0 upgrade as a manual producer only with its
+worker kept disabled. No SSH configuration/keys were modified.
+
+### New evidence (sanitized, outside Git under `BASE/`)
+
+- **Rollback compatibility rehearsal — PASS.** Fresh disposable NFSv3 queue at
+  `LABDIR/rollback-compat-20261215T063333Z/queue` (UUID
+  `e6ebdaf4-90df-48c7-8fa7-d0882ebf9edb`). Candidate 0.10.0 enqueued local-audio
+  jobs and its isolated worker completed `010a` with non-empty transcript
+  (record sha256 `397d3d12...`), leaving `010b` pending. Restoring captured
+  0.9.0 tree (`sha256sum -c baseline-sha256.txt`, 44 files OK) and running
+  restored 0.9.0 worker completed 0.10-created pending `010b` while 0.10
+  `010a` completed record remained byte-identical. 0.9.0 producer enqueued
+  `090c` and 0.9.0 worker completed it. Restored captured Minion 0.8.1 tree
+  (43 files hash-verified) read 0.10/0.9 records via `queue stats/list/show`
+  and enqueued `081d`; 0.9.0 worker completed it. Final: 4 completed, 0
+  failed/pending/retry, all transcripts non-empty; production config/worker
+  PID 4159715/`NRestarts=30`/`batch_status.json` hashes unchanged; isolated
+  envs removed. Evidence: `BASE/rollback-compat-aether/`,
+  `BASE/rollback-compat-minion/`, `BASE/evidence/rollback-compat-checksums.txt`.
+  Concurrent mixed-version producer writers remain forbidden.
+- **Corrected Aether `max_workers: 2` status — PASS.** Read-only candidate 0.10
+  default status with isolated config `queue.max_workers: 2` reported
+  `Worker cap: 2`, **`Active workers: 1/2`** (slot 0 host=aether PID 4159715
+  job=-), no compat write, `batch_status.json` unchanged; evidence
+  `BASE/evidence/prod-status-max2.txt` (sha256 `bdd4edad...`). Earlier
+  Minion-like config lacking `max_workers` reported 1/1; runbook now expects
+  Aether `1/2`. Proposal only: standardize `queue.max_workers: 2` across
+  Minion/Aether/Nomnom; no config edits during preflight.
+- **Aether restart investigation (read-only).** Currently active PID 4159715
+  since `2026-12-14 22:24:44 UTC` with no restart during ~8h observation;
+  `NRestarts=30` is historical. Journal `2026-10-19T22:04:01Z`..`2026-12-15T01:06:00Z`
+  (19,425 lines) counts 74 exit-code, 37 oom-kill (`status=9/KILL`), 36
+  core-dump (`status=6/ABRT`). Restart counters reset across manager
+  stretches; current manager PID 2659 reached counter 30 at
+  `2026-12-14T22:24:44Z`. Recent pre-restart core-dumps (Dec 7/11/14, last at
+  22:24) show ROCm/HIP `Memory Fault Error` in `thrust::...__parallel_for`
+  `__fill` kernels followed by illegal memory access/`hipErrorIllegalAddress`
+  and SIGABRT; older failures include OOM kills (~25-26 GiB peaks) and
+  exit-code failures. Current period has 91 journal lines and 3 yt-dlp 403 job
+  failures, not service restarts. Do not claim historical stability; monitor
+  for new restarts/GPU faults. Evidence mirrored to
+  `BASE/evidence/aether-worker-restarts*.txt`.
+- **Nomnom-local procedure prepared (not yet executed).** Runbook §8 now
+  contains local artifact SHA256 verification, read-only precheck, 0.9.0
+  baseline/backup (tree tarball, `baseline-sha256.txt`, pipx metadata,
+  mode-0600 config copy), isolated `PIPX_HOME`/`HOME`/`XDG_*`/`TMPDIR` seed,
+  disposable-queue 0.9.0 -> 0.10.0 -> 0.9.0 -> 0.10.0 rehearsal with hash
+  verification and no-compat default status check, production invariant
+  checks, and handoff. It must be executed locally on Nomnom by Drae or a local
+  OpenCode agent; cannot run from Minion/Aether. Task stays `wip` until its
+  sanitized evidence is returned and reviewed.
+
+### Documentation updates
+
+- `docs/QUEUE_UPGRADE_v0.10.0_RUNBOOK.md`: Nomnom manual-producer topology and
+  §8 local procedure; Nomnom quiescence in cutover and rollback; Aether expected
+  `Worker cap: 2` / `Active workers: 1/2`; `queue.max_workers: 2`
+  standardization proposal; rollback compatibility evidence; Aether restart
+  caution; preserved status lock-probe caveat (can create missing lock files);
+  no production execution authorized.
+- `docs/QUEUE_DESIGN_DECISIONS.md`: §28 historical record plus §29 follow-up
+  with accepted inventory, rollback-compat/restart results, and WIP decision.
+- `.crules/tasks/wip/046-deploy-preflight-v0.10.0.md`: updated inventory,
+  evidence, rollback-compat, restart analysis, Nomnom §8 pending state, and
+  next action; remains WIP.
+
+### Next action / stop point
+
+STOP for coordinator review. Drae or a local OpenCode agent with Nomnom access
+should execute runbook §8 on Nomnom (manual producer only; worker stays
+disabled; no production queue writes; no SSH/config changes) and return
+sanitized evidence. Coordinator then reviews residual constraints and
+authorizes a separate change window before any production execution. Do not
+move task out of `wip/`, merge, tag, deploy, restart workers, or modify
+production from this task.
+
+## Task 046 / DEPLOY-PREFLIGHT-0100 continuation — Nomnom-local §8 rehearsal PASS; task moved to review (2026-12-15, OpenCode)
+
+### Outcome: preflight complete, production cutover still unauthorized
+
+The delegated **Nomnom-local** runbook §8 rehearsal was executed locally on
+`nomnom` on 2026-12-15 by OpenCode — ArliAI DeepSeek (delegated Nomnom-local
+rehearsal only) and **PASSED**. Task 046 moves from `.crules/tasks/wip/` to
+`.crules/tasks/review/` for coordinator verification. Production cutover
+remains **not approved/authorized** and requires a separate explicit change
+window. No production upgrade, service/config change, worker activation,
+queue mutation, lock deletion, `batch_status.json` regeneration, SSH/config
+change, merge, tag, publish, release, or network package install was
+performed. The local-only `.local-transcribe-wip` marker is removed only after
+this branch is committed/pushed and remote verification is green.
+
+### Nomnom-local §8 evidence (sanitized; host-local under `nomnom:BASE/`, outside Git)
+
+- **Artifacts:** wheel sha256
+  `b0d6fd78cf9d71d2799084c5a95234771d1c52887da3d3581ded2eb927d330c6`, sdist
+  `07ee7e1316d95d0b8516f8cfefa8a6268e9851bdef81b6c4284125d10c4b2a82`,
+  `SHA256SUMS` `33d5cfa85578ebfbc2f14e645b167e6ee6968c268f3e7e57da2dcc73fbd1e86a`;
+  `sha256sum -c SHA256SUMS` both OK (`artifact-sha256-verification.log`).
+- **Read-only precheck (start 2026-12-15T13:07:55Z):** `lt version`/`--version`/
+  metadata/`pip show` 0.9.0; pipx 1.4.3; Python 3.12.3; worker service
+  `disabled` (exit 1) / `inactive` (exit 3); no active
+  local-transcribe/ref-api/refwatch processes; no transcription timer/cron;
+  `/opt/md2` NFSv3 `hard,tcp,local_lock=none`; config sha256
+  `f5823f6c56aded237daba1e9c75029194f027458a4bb89fb585e1385929a3a87`
+  (`mode=664`, `size=325`) with correct production queue path/UUID
+  `8c6fc098-8cbe-41ae-9689-dd759797a582` and `max_workers: 2`;
+  `batch_status.json` sha256
+  `d9151de18e48f783c2885509c8dc0566e23be812969c2f1d206dfbda01e5d00e`
+  (`mode=664`, `size=3740814`, mtime unchanged); queue counts pending 0,
+  processing 0, retry 0, completed 9634, failed 258, cancelled 1816; direct
+  expected test reservation keys absent; compatibility consumer scan `none`;
+  0.9.0 `lt status` was not run on production.
+- **Captured 0.9.0 baseline/backup (mode-0600 config copy outside Git):**
+  `rollback-nomnom/config.yaml` sha256 `f5823f6c...`;
+  `local_transcribe-0.9.0-installed-tree.tar.gz` sha256
+  `a131dd5e23f49a4133682190dd0493faa7a998ceab42bf892d8a867e955b06bc`;
+  `baseline-sha256.txt` 96 entries `sha256sum -c` OK (exit 0);
+  pipx metadata/shim/shebang/freeze/pip-show captured; production untouched.
+- **Isolated disposable-queue rehearsal PASS:** seeded isolated
+  `PIPX_HOME`/`HOME`/`XDG_*`/`TMPDIR` from production site-packages with
+  explicit path guards before every removal/replacement; offline `--no-deps
+  --no-index`. CLI `lt version`, `lt --version`, `pip show`, and
+  `importlib.metadata` matched at every stage: 0.9.0 -> 0.10.0 -> 0.9.0 ->
+  0.10.0; captured-tree hash checks passed at both 0.9.0 stages; non-
+  `local-transcribe` dependency inventories identical across baseline, 0.10
+  upgrade, 0.9 rollback, and final 0.10. Queue records: 0.9.0 enqueued
+  `ccccccccccc` (`ba11d0d4...`), 0.10.0 enqueued `ddddddddddd`
+  (`8a3b55e9...`), rolled-back 0.9.0 read 0.10 records and enqueued
+  `eeeeeeeeeee` (`baf7b0db...`), final 0.10.0 listed all 3 pending records.
+  Default 0.10.0 `lt status` exited 0, printed `Transcript validation: not
+  performed`, wrote no `batch_status.json`, and took 0.31 s / 0.30 s; explicit
+  `--validate --write-compat` wrote non-empty JSON (`dict 2` then `dict 3`;
+  sha256 `d8f72732...` / `a80bf56e...`). Isolated env removed after explicit
+  guards.
+- **Final production invariants (RESULT.txt PASS at 2026-12-15T13:08:17Z):**
+  `lt version`, `lt --version`, metadata, `pip show` all 0.9.0; installed tree
+  matches `baseline-sha256.txt`; `pipx_metadata.json` byte-identical to
+  baseline; config sha256/stat and parsed `max_workers: 2` unchanged; NFS mount
+  unchanged; worker service `disabled`/`inactive`; no active
+  local-transcribe/ref-api/refwatch processes; queue counts unchanged; shim/
+  shebang unchanged; `batch_status.json` sha256/stat unchanged; expected test
+  reservation keys absent. `commands.tsv` 270 commands; only nonzero exits are
+  the expected `systemctl is-enabled` (1) and `is-active` (3) checks, each
+  explicitly asserted; `failure.txt` empty.
+- **Harness note:** two earlier fail-fast local runner attempts failed before
+  the passing run (ANSI color grep; dependency-filter regex); production was
+  re-verified unchanged and failed isolated envs removed after path checks.
+  Logs preserved outside Git as
+  `BASE/evidence/nomnom-rehearsal-attempt{1,2}-failed-*`; the authoritative
+  passing run is `BASE/evidence/nomnom-rehearsal/`.
+
+### Files changed (docs/task/handoff only; no application code)
+
+- `.crules/tasks/review/046-deploy-preflight-v0.10.0.md` (moved from `wip/`):
+  status `review`, Nomnom §8 PASS evidence, runbook/task paths updated.
+- `HANDOFF.md`: this continuation section.
+- `docs/QUEUE_DESIGN_DECISIONS.md`: §30 Nomnom §8 PASS decision/evidence.
+- `docs/QUEUE_UPGRADE_v0.10.0_RUNBOOK.md`: §8 marked executed PASS with
+  sanitized results; Nomnom baseline/evidence/topology/residual-constraint
+  statuses updated; cutover still not authorized.
+
+### Verification gates (documentation/task-only branch delta)
+
+| Gate | Result |
+|------|--------|
+| Scope | Only task file rename `wip/ -> review/` plus `HANDOFF.md`, `docs/QUEUE_DESIGN_DECISIONS.md`, `docs/QUEUE_UPGRADE_v0.10.0_RUNBOOK.md`; no `src/`, `tests/`, or `pyproject.toml` change |
+| `git diff --check` (working tree + `HEAD`) | exit 0, clean |
+| Forbidden artifact check (raw config/binary/cert names in delta) | 0 hits (raw Nomnom config/tarball/logs remain outside Git) |
+| Secret scan (4 changed files; filename + content patterns) | 1 pre-existing non-secret false positive: existing task evidence line 289 documenting a null claim-token value; 0 real secret hits |
+| Task/HANDOFF/Journal/Runbook consistency | task in `review/` with `Status: review`; `HANDOFF` + Decision Journal §30 + runbook §8 PASS and baseline hash present |
+| WIP marker | `.local-transcribe-wip` present, ignored, never tracked; removed only after remote SHA verification |
+| Nomnom-local §8 rehearsal | **PASS** (`RESULT.txt` `2026-12-15T13:08:17Z`; host-local evidence/auth checks above) |
+
+Nomnom-local §8 rehearsal passed (evidence above; raw protected config copy and
+baseline tarball/evidence logs remain host-local outside Git). STOP for
+coordinator review of the Nomnom evidence and residual constraints; do not
+merge, tag, deploy, restart workers, or modify production from Task 046 without
+a separate authorized change window.
+
+## Task 046 approval, closure, and merge (DEPLOY-PREFLIGHT-0100), 2026-12-15, OpenCode
+
+### Coordinator approval
+
+**Decision: APPROVED FOR MERGE.** Coordinator accepted all three host
+rehearsals and required technical preflight gates, approving branch
+`chore/preflight-v0.10.0` at HEAD
+`d97a130fed8990ce9b45cf86bcbf41eb6f5c3d9c`, expected `main`
+`910937e75fbe68ba6e8b638d983d7da1f931d001`. Approval covers preflight closure,
+runbook/task/handoff updates, normal non-squash `--no-ff` merge into updated
+`main`, remote verification, and cleanup only. **Production execution is not
+authorized**: no production package upgrade, configuration change, service
+restart, worker enablement, tag, publish, release, or production job enqueue is
+part of this closure. Production cutover remains a separately authorized
+operation.
+
+### Preparation and ownership verification
+
+- Host `minion-26`, user `draeician`, unprivileged; owner OpenCode — ArliAI
+  DeepSeek. `git fetch origin --prune` verified approved branch HEAD
+  `d97a130fed8990ce9b45cf86bcbf41eb6f5c3d9c` and expected local/remote `main`
+  `910937e75fbe68ba6e8b638d983d7da1f931d001`.
+- Working tree clean at session start. The ignored local-only
+  `.local-transcribe-wip` marker was absent at session start and was recreated
+  for closure (task 046, owner, host, branch, approved HEAD, UTC start
+  `2026-12-15T14:48:30Z`), remains ignored via `.git/info/exclude`, and was
+  never staged, committed, or pushed. It is removed only after remote `main`
+  verification.
+- Confirmed branch delta versus `origin/main` contains documentation and
+  sanitized preflight evidence only (4 files):
+  `.crules/tasks/done/046-deploy-preflight-v0.10.0.md` (moved from `review/`),
+  `HANDOFF.md`,
+  `docs/QUEUE_DESIGN_DECISIONS.md`, and `docs/QUEUE_UPGRADE_v0.10.0_RUNBOOK.md`.
+  No `src/`, `tests/`, dependency manifest, or version file changed.
+
+### Verification checks — PASS
+
+| Check | Result |
+|-------|--------|
+| Documentation consistency | Runbook status is **"Preflight approved — production execution not authorized."**; rollback sections clarify differing producer-version rollback requires preventing concurrent mixed-version writes; task is in `done/` with internal status `done`; HANDOFF/runbook/decision journal retain consistent approval/closure and non-authorization statements; no stale runbook "WIP / NOT APPROVED" or "moved to review" status text remains. |
+| Diff hygiene | `git diff --check origin/main..HEAD` and `git diff --check` both exit 0; no whitespace errors. |
+| Version consistency | `pyproject.toml` `0.10.0`, `src/local_transcribe/__init__.py` `0.10.0`, `project_spec.md` `0.10.0`, `CHANGELOG.md` `[0.10.0]`, `docs/WHATS_NEW.md` `0.10.0`; no application source/version change. |
+| Secret scan | Changed-file filename scan 0 hits; added-line content scan matches only existing documentation prose/false positives (SSH permission message, "nonsecret", null `claim_token`/token/lease evidence text, secret-check documentation); 0 real credentials/secrets. |
+| Artifact retention | `BASE/dist/SHA256SUMS` verified `local_transcribe-0.10.0-py3-none-any.whl` sha256 `b0d6fd78...` and sdist sha256 `07ee7e13...`; `BASE/rollback-minion-26/local_transcribe-0.8.1-installed-tree.tar.gz` sha256 `d4ef974b...`; `BASE/rollback-aether/local_transcribe-0.9.0-installed-tree.tar.gz` sha256 `00b715ef...`; mode-0600 config copies exist; `BASE/evidence/rollback-compat-checksums.txt` all 59 entries OK. Candidate/rollback/evidence artifacts retained outside Git; all documented Nomnom baseline/evidence remains host-local on Nomnom and was not copied or fabricated. Note: older `BASE/evidence/sha256sums.txt` has one stale entry for `evidence/prod-status-candidate-010.txt` (manifest records `33855c5e...`, actual and documented task/runbook hash is `4d7c3f95...`); artifact files were preserved untouched. |
+
+### Closure actions
+
+- Updated `docs/QUEUE_UPGRADE_v0.10.0_RUNBOOK.md` status/title to approved
+  preflight with production execution still not authorized; clarified in §2,
+  §5, and §7 that rollback to differing producer versions requires preventing
+  concurrent mixed-version writes (quiesce all Minion/Nomnom producers before
+  any version change and through verification; never run 0.8.1/0.9.0 and 0.10.0
+  producers concurrently).
+- Moved task record `.crules/tasks/review/046-deploy-preflight-v0.10.0.md` →
+  `.crules/tasks/done/046-deploy-preflight-v0.10.0.md`; internal status set to
+  `done` with coordinator approval/closure notes and production still
+  unauthorized.
+- Committed closure and pushed branch with
+  `chore(deploy): close v0.10.0 production preflight`; merged into updated
+  `main` using a normal non-squash `--no-ff` merge; pushed `main` and verified
+  remote ancestry, task closure in `done/`, and unchanged application source.
+  Final remote `main` SHA is reported in the session completion report.
+- Only after successful remote verification: deleted the feature branch locally
+  and remotely (`chore/preflight-v0.10.0`) and removed the local `.local-transcribe-wip`
+  marker. All deployment/rollback artifacts were retained. Remaining
+  Nomnom host-local checkout/staging cleanup requires local coordination on
+  Nomnom without changing SSH access, keys, or configuration.
