@@ -3257,3 +3257,102 @@ operation.
   marker. All deployment/rollback artifacts were retained. Remaining
   Nomnom host-local checkout/staging cleanup requires local coordination on
   Nomnom without changing SSH access, keys, or configuration.
+
+## Task 047 / DEPLOY-0100 — v0.10.0 production deployment: Minion checkpoint (STOP boundary), 2026-12-15, OpenCode
+
+### Authorization and scope
+
+Drae explicitly authorized production cutover on all three hosts, including
+Minion's worker-cap configuration change, necessary service stop/start
+operations, and one controlled end-to-end transcription test. Task 047 claimed
+at `2026-12-15T15:26:38Z` on `minion-26` (owner OpenCode — ArliAI DeepSeek),
+branch `chore/deploy-v0.10.0` from verified `origin/main`
+`06a6f8786ec2326b5b00261f853d16848d64c82c`; local-only ignored
+`.local-transcribe-wip` marker retained.
+
+This checkpoint covers preparation, fresh entry gates, producer quiesce, and
+**Minion** upgrade/verification only. It stops before Nomnom and Aether
+upgrades. Evidence (outside Git) is under
+`BASE/evidence/cutover-20261215T1526Z/`.
+
+### Fresh entry gates — PASS
+
+- **Minion:** `lt`/metadata `0.8.1`, Python 3.14.4, pipx 1.8.0; installed tree
+  matched captured `rollback-minion-26/baseline-sha256.txt` (exit 0); config
+  sha256 `bc415d3a...`; `/opt/md2` NFSv4.2 `vers=4.2,hard,tcp,local_lock=none`;
+  4.4T available on `/opt/md2`, 952G on `/home`; `ref-api.service` active/
+  enabled PID 2188; `refwatch.service` active/enabled PID 2176; no worker unit.
+- **Aether (read-only):** `lt`/metadata `0.9.0`, Python 3.13.7, pipx 1.7.1;
+  installed tree matched captured `rollback-aether/baseline-sha256.txt`
+  (exit 0); config sha256 `e4d37bcd...`; worker active PID **4159715**,
+  `NRestarts=30`, slot 0, `current_execution_id: null`; NFSv3
+  `vers=3,hard,tcp,local_lock=none`; only expected locks held by PID 4159715
+  (`worker.lock` POSIX READ, `slot-0.lock` POSIX WRITE; stale slot-1 metadata
+  untouched); injected `ctranslate2 4.8.3`, ROCm SDK `7.13.0a20260515`, libhsa
+  sha256 `97fbbeda...` matched baseline. Recent journal since
+  `2026-12-14 22:24:44 UTC` had only 3 yt-dlp 403 job failures and idle model
+  unloads; no ROCm/HIP/ABRT/OOM or new restart.
+- **Queue:** UUID `8c6fc098-8cbe-41ae-9689-dd759797a582` matched; counts pending
+  0, processing 0, retry 0, completed 9634, failed 258, cancelled 1816;
+  `batch_status.json` sha256 `d9151de1...` unchanged.
+- **Artifacts/rollback retained:** candidate wheel sha256
+  `b0d6fd78cf9d71d2799084c5a95234771d1c52887da3d3581ded2eb927d330c6`, sdist
+  `07ee7e1316d95d0b8516f8cfefa8a6268e9851bdef81b6c4284125d10c4b2a82`,
+  `SHA256SUMS` `33d5cfa8...` (`sha256sum -c` OK); Minion rollback tree
+  `d4ef974b...`; Aether rollback tree `00b715ef...`; protected config copies
+  present mode 0600.
+- **Checksum reconciliation (read-only):** original
+  `BASE/evidence/sha256sums.txt` (sha256 `f75fedd1...`) contains stale
+  historical entry `33855c5e...` for `evidence/prod-status-candidate-010.txt`;
+  actual file sha256 is
+  `4d7c3f95dfa8690840a648135b047494818a11f05cba3f70c442a6b4ab3fb654`,
+  matching Task 046 documentation. Discrepancy recorded in
+  `evidence-checksum-reconciliation.txt`; original manifest and evidence file
+  were preserved unmodified.
+
+### Quiesce
+
+- Stopped Minion `ref-api.service` cleanly (exit 0; inactive/dead MainPID 0);
+  `refwatch.service` left active PID 2176.
+- Inspected idle interactive `ref` PID 1290459: waiting on tty, no queue file
+  handles, not writing.
+- Received explicit in-session confirmation from Drae/user that Nomnom manual
+  submissions were suspended before any package replacement.
+- Aether queue verified idle and current execution null before package
+  replacement; no jobs cancelled, no worker force-killed, no lock files deleted.
+
+### Minion upgrade and verification — PASS
+
+- Fresh protected config backup `config.yaml.before` mode 0600 sha256
+  `bc415d3a...`; pre-upgrade pipx metadata/freeze/pip-show captured.
+- `pipx install --force --pip-args="--no-deps --no-index"
+  "$BASE/dist/local_transcribe-0.10.0-py3-none-any.whl"` exit 0 into existing
+  venv Python 3.14.4. CLI/`--version`/`pip show`/`importlib.metadata` all
+  `0.10.0`; dependency freeze excluding `local-transcribe` unchanged (empty
+  diff).
+- Authorized config change only: added `queue.max_workers: 2`; one-line diff,
+  YAML semantic check `only_max_workers_added=True`, queue UUID unchanged. New
+  config sha256 `5cff2b4db49c86c5602e72faf3e9faf0b2922cd7f1bf282c643f92031bc784f6`
+  (mode 664, size 167).
+- Default `lt status` 5 runs: 672/665/706/663/712 ms, all exit 0, stderr empty
+  (<2 s). Output total 11708; pending 0, processing 0, retry 0, completed 9634,
+  failed 258, cancelled 1816; `Transcript validation: not performed`;
+  `Worker cap: 2`; `Active workers: 1/2`; slot 0 host=aether PID 4159715
+  job `-`.
+- `batch_status.json` sha256/stat unchanged; queue counts, worker state, and
+  lock file inode/stat unchanged; no temporary/updated compatibility JSON
+  published. `lt queue stats` exit 0; `lt queue path` exit 0 with expected NFS
+  version mismatch (found 4, expected 3), producer-only constraint unchanged.
+  No worker unit installed/enabled/started; `ref-api` remains stopped and
+  `refwatch` remains active.
+
+### STOP boundary
+
+Readiness checkpoint committed and pushed on `chore/deploy-v0.10.0`; task 047
+remains in `.crules/tasks/wip/` with the WIP marker retained. **Do not upgrade
+Nomnom remotely or change SSH access; Aether upgrade has not started.** No
+production test job was enqueued; no worker activation, system ROCm/NFS/
+dependency change, queue repair/purge/retry/manual edit, tag, publication, or
+merge into `main` occurred. All rollback/deployment artifacts and exact
+command/exit-code evidence remain preserved outside Git. Ready for Nomnom's
+local production upgrade; **STOP for coordinator instructions.**
