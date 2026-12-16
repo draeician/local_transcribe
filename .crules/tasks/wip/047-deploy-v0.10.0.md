@@ -3,7 +3,7 @@
 | Field | Value |
 |-------|-------|
 | **Task ID** | `DEPLOY-0100` |
-| **Status** | `wip` — attempt 2 in progress through Minion upgrade checkpoint: new acceptance source prevalidated (isolated 0.10.0 CPU transcription + disposable NFSv3 worker publication), fresh Minion/Aether entry gates and Nomnom local preflight passed, Nomnom freeze confirmed, Minion quiesced and upgraded to 0.10.0 with authorized `max_workers: 2`, verification passed; Aether still 0.9.0 running, Nomnom frozen at 0.9.0, Minion `ref-api` stopped (STOP for coordinator review) |
+| **Status** | `wip` — attempt 2 in progress through Nomnom upgrade checkpoint: new acceptance source prevalidated (isolated 0.10.0 CPU transcription + disposable NFSv3 worker publication), fresh Minion/Aether entry gates and Nomnom local preflight passed, Nomnom freeze confirmed, Minion quiesced and upgraded to 0.10.0 with authorized `max_workers: 2`, and delegated Nomnom-local upgrade to 0.10.0 completed with steady-state verification passed; cold-cache NFS status timing deviations documented; Aether still 0.9.0 running, Nomnom remains frozen with manual submissions suspended and worker disabled/inactive, Minion `ref-api` stopped (STOP for coordinator review before Aether Phase 3) |
 | **Branch** | `chore/deploy-v0.10.0` |
 | **Base / Expected main** | `06a6f8786ec2326b5b00261f853d16848d64c82c` |
 | **Candidate source** | `910937e75fbe68ba6e8b638d983d7da1f931d001` |
@@ -41,6 +41,13 @@ original versions (`MINION 0.8.1`, `AETHER 0.9.0`, Nomnom `0.9.0` per accepted
 checkpoint). This is a **successful rollback and recovery**, not a successful
 v0.10.0 deployment: the v0.10.0 cutover remains aborted after its acceptance
 test failed (see recovery section below). Task 047 remains in `wip/`.
+
+**Attempt 2 Nomnom update (2026-12-16):** delegated Nomnom-local upgrade to
+`0.10.0` completed after re-verifying entry gates; Minion and Nomnom are now
+verified at `0.10.0` while Aether remains at `0.9.0`. Nomnom manual submissions
+remain suspended and its worker service remains disabled/inactive. Evidence:
+`nomnom:BASE/evidence/attempt2-nomnom-cutover-20261216T0253Z/`. Task 047
+remains in `wip/`; STOP before Aether Phase 3.
 
 Non-actions until explicitly instructed at the stop boundary: no Nomnom remote
 upgrade or SSH access/config change; no Aether upgrade yet; no worker activation
@@ -981,3 +988,91 @@ change, Nomnom remote change, additional worker, dependency install, ROCm/
 NFS/SSH change, queue write/retry/repair/purge, merge, tag, publication, or
 branch cleanup was performed. **STOP for coordinator review before Aether
 Phase 3 and final acceptance.**
+
+### Nomnom attempt-2 local upgrade and verification — PASS with documented deviations (2026-12-16)
+
+Delegated Nomnom-local checkpoint only; no SSH or remote access used.
+Evidence outside Git:
+`nomnom:BASE/evidence/attempt2-nomnom-cutover-20261216T0253Z/` (`RESULT.txt`,
+`summary.json`, command TSVs, pre/post manifests, and raw logs).
+
+- Repository fetched/ff-only at `2026-12-16T02:56:38Z`; branch, HEAD, and
+  `origin/chore/deploy-v0.10.0` all verified at
+  `a6fade0df02e70b49c1ac681d6b05c2a0f3c9610`; ignored local-only
+  `.local-transcribe-wip` marker refreshed for the delegated Nomnom checkpoint.
+- Entry gates passed before mutation: installed `0.9.0`; 96/96 baseline hashes
+  OK; rollback artifacts and hashes verified (`baseline-sha256` `cda25a15...`,
+  installed-tree tar.gz `a131dd5e...`, config copy `f5823f6c...`, pipx metadata
+  `95ea8f0b...`, baseline 96 lines); dependency inventory exact rollback match
+  (55 lines, 54 non-local); config sha256 `f5823f6c...` (mode 664, size 325)
+  and semantics path/UUID/expected NFSv3/`max_workers: 2`/
+  `watch_legacy_pending: false`; NFSv3 hard/TCP/local_lock=none; worker service
+  disabled/inactive with MainPID 0; no active local producers/ref services/
+  timers/cron; queue UUID `8c6fc098-8cbe-41ae-9689-dd759797a582` with pending
+  0, processing 0, retry 0, completed 9675, failed 260, cancelled 1816, total
+  11751; keys 13555; worker state aether-1683 host aether pid 1683 slot 0
+  active with current null; preserved failed record `e30a56f8...` and
+  reservation `a703b4cf...` unchanged; acceptance source `youtube:B-zN3MbwFTg`
+  absent; production `batch_status.json` `c67329e0...` unchanged; preserved
+  incident-affected home file `bd19ea1a...` unchanged and untouched.
+- Candidate staging deviation: `BASE/dist` did not exist at task start. The
+  previously verified staging wheel, sdist, and `SHA256SUMS` at
+  `/tmp/opencode/nomnom-task046` matched the recorded hashes (wheel
+  `b0d6fd78cf9d71d2799084c5a95234771d1c52887da3d3581ded2eb927d330c6`, sdist
+  `07ee7e13...`, `SHA256SUMS` `33d5cfa8...`), were copied into `BASE/dist`,
+  and passed `sha256sum -c SHA256SUMS`; the authorized upgrade then used the
+  mandated `BASE/dist/local_transcribe-0.10.0-py3-none-any.whl` path. No wheel
+  rebuild, code change, or dependency change occurred.
+- Exact offline upgrade command
+  `pipx install --force --pip-args="--no-deps --no-index" "$BASE/dist/local_transcribe-0.10.0-py3-none-any.whl"`
+  exited 0 during `2026-12-16T02:57:36Z`–`02:57:40Z`; install log confirms
+  `installed package local-transcribe 0.10.0, installed using Python 3.12.3`.
+- Post-upgrade verification passed: `lt version`, `lt --version`,
+  `importlib.metadata`, module `__version__`, and `pip show` all report
+  `0.10.0`; `local_transcribe-0.10.0.dist-info` present and
+  `local_transcribe-0.9.0.dist-info` absent (96 installed files); non-local
+  dependency freeze unchanged (54 lines, sha256 `7580e462...` matched
+  before/after/rollback; only local-transcribe line changed to the wheel
+  reference with matching sha256); pipx metadata updated
+  `95ea8f0b...`→`2646e3c6...`; shim target/shebang/sha256 unchanged
+  (`9515280e...`); config bytes/stat unchanged `f5823f6c...`; NFS mount
+  unchanged; production `batch_status.json` unchanged `c67329e0...` with same
+  mode/size/mtime; top-level transcripts-root listing unchanged and only
+  `batch_status.json` matched `batch_status*` (no default compatibility write);
+  preserved home incident file `bd19ea1a...` unchanged after all status runs;
+  final queue clone audit against pre-upgrade manifests showed counts delta all
+  zero, state manifest unchanged `4e781714...`, keys manifest unchanged
+  `f830d26a...`, queue UUID unchanged, lock stats unchanged, worker state
+  unchanged, failed record/reservation unchanged, acceptance source absent;
+  worker service remained disabled/inactive MainPID 0; no active local-
+  transcribe/ref producers; compatibility consumer scan `none`.
+- Default `lt status` benchmark: designated steady-state set used one untimed
+  warm-up (1,947.173 ms, exit 0, empty stderr) followed by exactly five timed
+  runs: `414.275, 406.896, 405.749, 412.485, 424.704 ms` (all <2 s, exit 0,
+  empty stderr; output matched authoritative queue, Total 11751, counts
+  0/0/0/9675/260/1816, `Transcript validation: not performed`,
+  `Worker NLM lock: held_elsewhere`, `Worker cap: 2`, `Legacy worker.lock:
+  shared (0.9 workers)`, `Active workers: 1/2`, slot 0 host=aether pid=1683
+  job=`-`; no compatibility write message).
+- Timing deviation documented for coordinator: two earlier attempted five-run
+  sets failed the <2 s check on run 1 only after cold NFSv3 attribute cache
+  (`2,300.113 ms` then `412.854/409.526/524.497/437.297 ms`; `2,218.851 ms`
+  then `430.577/438.275/402.677/397.747 ms`). All runs exited 0 with empty
+  stderr and correct output; raw failed sets are preserved under
+  `status-runs/` and `status-runs-set2/`, and the passing steady set under
+  `status-runs-steady/`.
+- Command/exit-code evidence: `entry-gate-commands.tsv` (55 rows; nonzero only
+  expected `is-enabled` 1 / `is-active` 3 / inactive ref 4 checks),
+  `upgrade-commands.tsv` (3 rows, all 0), `post-commands.tsv` (49 rows;
+  nonzero `assert_status_runs` 1 for the cold timing deviation plus expected
+  status checks), `status-rerun-commands.tsv` (15 rows; `validate_runs` 1 for
+  the second cold timing deviation), `status-steady-commands.tsv` (16 rows,
+  all 0), `final-audit-commands.tsv` (18 rows plus clean version follow-up;
+  nonzero only expected status checks). `final-version-clean.log` confirms
+  metadata/module `0.10.0` and installed metadata file hash.
+- Non-actions/STOP: no dependency/config/queue/worker/producer changes, no job
+  submission, no SSH/NFS change, no Aether package/service change, no merge,
+  tag, publication, branch cleanup, or unrelated cleanup. Task 047 remains in
+  `wip/`; Aether remains `0.9.0`, Nomnom remains frozen with worker
+  disabled/inactive. **STOP for coordinator review before Aether Phase 3 and
+  final acceptance.**

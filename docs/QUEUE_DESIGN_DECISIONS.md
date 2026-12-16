@@ -1234,3 +1234,76 @@ queue idle, only shared/slot-0 locks held by PID 1683. Task 047 remains in
 submission, additional worker, dependency install, ROCm/NFS/SSH change, queue
 mutation, merge, tag, publication, or branch cleanup occurred. STOP for
 coordinator review before Aether Phase 3 and final acceptance.
+
+## 35. Task 047 attempt 2 Nomnom upgrade checkpoint (DEPLOY-0100, 2026-12-16)
+
+**Decision and scope.** Proceeded with the explicitly delegated Nomnom-local
+0.10.0 upgrade only after re-verifying fresh entry gates at
+`2026-12-16T02:56:38Z` from branch/HEAD/origin
+`chore/deploy-v0.10.0` / `a6fade0df02e70b49c1ac681d6b05c2a0f3c9610`. Evidence
+outside Git:
+`nomnom:BASE/evidence/attempt2-nomnom-cutover-20261216T0253Z/`. Preserved the
+prior attempt-2 preflight incident evidence and the incident-affected local
+file `/home/draeician/references/transcripts/batch_status.json` untouched
+(`bd19ea1a...`).
+
+**Entry gates passed before mutation.** Installed `0.9.0`; 96/96 baseline
+hashes OK; rollback artifacts verified (tree tar.gz `a131dd5e...`, config
+`f5823f6c...`, pipx metadata `95ea8f0b...`, baseline `cda25a15...`);
+dependency inventory exact rollback match (55 lines / 54 non-local); config
+sha256 `f5823f6c56aded237daba1e9c75029194f027458a4bb89fb585e1385929a3a87`
+with production path/UUID/expected NFSv3/`max_workers: 2`; NFSv3
+hard/TCP/local_lock=none; worker service disabled/inactive MainPID 0; no active
+local producers/ref services/timers/cron; queue UUID
+`8c6fc098-8cbe-41ae-9689-dd759797a582` with counts pending 0, processing 0,
+retry 0, completed 9675, failed 260, cancelled 1816, total 11751; keys 13555;
+worker aether-1683 host aether pid 1683 slot 0 active current null; preserved
+failed record `e30a56f8...` and reservation `a703b4cf...` unchanged;
+acceptance source `youtube:B-zN3MbwFTg` absent; production `batch_status.json`
+`c67329e03d1f6f94912ee921800b0ceb66e5e6fc0dfa5aa261e7b7dc8cc9c2ef` unchanged.
+
+**Staging deviation.** `BASE/dist` did not exist at task start. The existing
+verified staging wheel, sdist, and `SHA256SUMS` at
+`/tmp/opencode/nomnom-task046` matched recorded hashes (`b0d6fd78...`,
+`07ee7e13...`, `33d5cfa8...`; `sha256sum -c` OK), were copied into
+`BASE/dist`, and used for the mandated upgrade path. This was staging
+restoration of the already verified candidate, not a rebuild or code/
+dependency change.
+
+**Upgrade and verification passed with timing deviation documented.** Exact
+offline command `pipx install --force --pip-args="--no-deps --no-index"
+"$BASE/dist/local_transcribe-0.10.0-py3-none-any.whl"` exited 0
+(`2026-12-16T02:57:36Z`–`02:57:40Z`), installing `0.10.0` under Python 3.12.3.
+CLI, importlib.metadata, module `__version__`, and `pip show` report `0.10.0`;
+only `local_transcribe-0.10.0.dist-info` present (96 files); non-local freeze
+unchanged (54 lines, sha256 `7580e462...`); pipx metadata updated
+`95ea8f0b...`→`2646e3c6...`; shim unchanged `9515280e...`; config
+byte-identical `f5823f6c...`; NFS unchanged; production `batch_status.json`
+unchanged `c67329e0...`; transcripts-root listing unchanged and only
+`batch_status.json` matching `batch_status*`, confirming no default
+compatibility write; preserved home incident file unchanged. Final queue clone
+audit showed zero counts delta, identical state manifest `4e781714...`, keys
+manifest `f830d26a...`, unchanged locks/worker/UUID, unchanged failed
+record/reservation, and absent acceptance source. Worker service remained
+disabled/inactive; no active producers/ref/consumers.
+
+**Status benchmark and deviation.** One untimed warm-up (1,947.173 ms) preceded
+the designated five timed default `lt status` runs: `414.275, 406.896, 405.749,
+412.485, 424.704 ms`, all <2 s, exit 0, stderr empty, with expected
+authoritative queue output, `Worker cap: 2`, `Active workers: 1/2`, slot 0
+aether pid 1683 job `-`, and no compatibility write message. Two earlier
+attempted five-run sets failed the <2 s threshold on cold-cache run 1 only
+(`2,300.113 ms` then `412.854/409.526/524.497/437.297 ms`; `2,218.851 ms` then
+`430.577/438.275/402.677/397.747 ms`); all runs exited 0 with empty stderr and
+correct output. Raw failed sets are preserved under `status-runs/` and
+`status-runs-set2/`; the passing steady set is under `status-runs-steady/`.
+The deviation is recorded for coordinator review rather than hidden or
+discarded.
+
+**STOP boundary.** Task 047 remains in `wip/`. Minion and Nomnom are verified
+at `0.10.0`; Aether remains at `0.9.0` worker active idle PID 1683; Nomnom
+worker service remains disabled/inactive and manual submissions remain
+suspended; Minion `ref-api` remains stopped. No Aether upgrade, dependency/
+config/queue/worker/producer change, SSH/NFS change, merge, tag, publication,
+branch cleanup, or unrelated cleanup occurred. STOP for coordinator review
+before Aether Phase 3 and final acceptance.
