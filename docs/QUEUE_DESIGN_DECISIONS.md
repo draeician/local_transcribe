@@ -1307,3 +1307,123 @@ suspended; Minion `ref-api` remains stopped. No Aether upgrade, dependency/
 config/queue/worker/producer change, SSH/NFS change, merge, tag, publication,
 branch cleanup, or unrelated cleanup occurred. STOP for coordinator review
 before Aether Phase 3 and final acceptance.
+
+## 36. Task 047 attempt 2 Aether cutover, acceptance, and final verification (DEPLOY-0100, 2026-12-16)
+
+**Decision and scope.** Proceeded with attempt 2 Aether cutover, isolated
+disposable-queue ROCm speech smoke, restoration, exactly one controlled
+acceptance request, and final verification from verified branch/HEAD/origin
+`chore/deploy-v0.10.0` / `06c3adad9bb079b5d2e1d51f74bd09b58e6a056a`.
+Evidence outside Git:
+`BASE/evidence/attempt2-aether-cutover-20261216T0356Z/`. Reused the verified
+0.10.0 wheel sha256
+`b0d6fd78cf9d71d2799084c5a95234771d1c52887da3d3581ded2eb927d330c6`
+(source `910937e75fbe68ba6e8b638d983d7da1f931d001`) without rebuild/version
+bump/application/dependency/ROCm/NFS/SSH changes.
+
+**Nomnom timing exception.** Drae explicitly accepted the observed Nomnom
+cold-cache `lt status` deviations (`2,300.113 ms`, `2,218.851 ms`) recorded in
+`nomnom:BASE/evidence/attempt2-nomnom-cutover-20261216T0253Z/`. The exception
+applies only to those observed Nomnom results; all original failed measurement
+sets and the passing steady-state set are preserved. It does not weaken any
+other gate: Minion and Aether final status runs were still required to pass
+strictly under 2 s with every measurement retained. Nomnom remains `0.10.0`
+with worker `disabled`/`inactive` and manual submissions suspended, per its
+approved local evidence; no SSH/remote access was used.
+
+**Aether entry gate, upgrade, and smoke passed.** Entry gate at
+`2026-12-16T03:57:19Z`: 0.9.0 baseline 52/52 OK, non-local freeze diff empty,
+config sha256
+`e4d37bcddbc8a03471264cdcb7b57e470a072d4f33ff8e6972b75d34e1e5c299`
+matching rollback copy with `max_workers: 2` and NFSv3 expectation, injected
+`ctranslate2 4.8.3`, `rocm-sdk-core`/`rocm-sdk-libraries-gfx1151`
+`7.13.0a20260515`, libhsa `97fbbeda...`, NFSv3
+hard/TCP/local_lock=none, queue counts 0/0/0/9675/260/1816 and keys 13555,
+worker PID 1683 holding only shared `worker.lock` + exclusive `slot-0.lock`,
+preserved failed record/reservation/compat unchanged, acceptance absent.
+Stopped worker cleanly at `03:58:45Z` with lock release and mode-0600 config
+baseline; exact offline command
+`pipx install --force --pip-args="--no-deps --no-index" "$BASE/dist/local_transcribe-0.10.0-py3-none-any.whl"`
+exit 0 at `03:59:03Z` (Python 3.13.7). Post-install: CLI/metadata/module
+`0.10.0`, only 0.10.0 dist-info, non-local freeze diff empty, config/shim/
+ROCm/libhsa preserved, GPU probe `amd-rocm`, queue/compat unchanged.
+Disposable-queue smoke under unique NFSv3 queue with isolated env passed:
+execution `303f08e2-aa72-4cd1-916c-e1da3b64842d`, completed 1/3 attempts,
+worker `aether:16405` slot 0, medium model explicit `device=rocm
+compute_type=auto`, exact 18/18 word match to verified `known_speech.wav`,
+ROCm maps/probes `amd-rocm`, production queue/compat/records untouched,
+cleanup `cleanup_ok`.
+
+**Restoration passed.** Aether worker restored unchanged at `04:06:01Z`:
+active/running/enabled PID 18380 `NRestarts=0`, state `aether-18380` slot 0
+current null, locks only shared `worker.lock` + exclusive `slot-0.lock`,
+cap 2/active 1/2, config `e4d37bcd...` unchanged. Minion `ref-api` restored
+unchanged at `04:08:21Z`: active/running/enabled PID 2118744 `NRestarts=0`,
+`/health` HTTP 200 version `1.6.12b1.dev157+gce7329976`, `ref-api.env` sha
+`c74ef198...` mode 600 and process env matched, ref-api venv cannot import
+`local_transcribe`, external `lt` shim points to pipx 0.10.0; `refwatch`
+remained active PID 1894512.
+
+**Single controlled acceptance passed.** One request submitted through
+Minion's actual ref-api production path at `04:10:33Z`–`04:10:40Z`: `POST
+http://127.0.0.1:8000/urls` for
+`https://www.youtube.com/watch?v=B-zN3MbwFTg`, curl exit 0, HTTP 200,
+`TIME_TOTAL=6.621771`, `status:"added"`, execution
+`06650af0-f0bc-47e4-a247-c90b4ceaf9b0`; reservation
+`keys/youtube__B-zN3MbwFTg.json` sha `5cae1132...`. Completed record sha
+`d2b579aa...` shows origin `ref`, priority 20, status `completed`, attempts
+1/3, worker `aether:18380` slot 0, created `04:10:38Z`, started `04:10:43Z`,
+completed `04:10:52Z`, error null, medium/auto/auto, output path
+`/home/draeician/references/transcripts/B-zN3MbwFTg.json`. Worker maps/fds and
+runtime probe confirmed `amd-rocm` (`libamdhip64.so.7`, `libhipblas.so.3`,
+`libhipblaslt.so.1`, `librocblas.so.5`, `/dev/dri/renderD128`, `/dev/kfd`,
+`gpu_backend=amd-rocm`, runtime ok, resolve `cuda/float16`), `NRestarts=0`,
+journal/kernel clean since upgrade. Published transcript valid non-empty JSON
+962 bytes sha `ffaa305e...` at shared and Aether paths with correct metadata/
+duration and generation `1` archive matching; NFS server clock offset
+explains apparent pre-existing mtime. Independent BBC speech comparison: 145
+expected vs 144 actual words, 137 matched (94.48%), documented differences
+`Sian`→`Sean` twice, `weekend`→`weekends`, punctuation/quote/speaker-label
+normalization, plus minor punctuation vs prevalidation CPU while wording
+identical. Post-acceptance queue 0/0/0/9676/260/1816, keys 13556, single
+acceptance record/key/transcript; preserved failed record/reservation and
+compat unchanged; no retry/substitution/manual repair/duplicate.
+
+**Final verification passed.** Minion: 0.10.0/Python 3.14.4/ctranslate2
+4.8.5/config `5cff2b4d...`; `ref-api` PID 2118744 active/enabled
+`NRestarts=0`, `refwatch` PID 1894512 active; health OK/env matched/no import;
+no local worker unit. Five timed default status runs:
+`670.320, 701.584, 759.356, 690.164, 732.306 ms`, all exit 0, stderr empty,
+<2 s; authoritative Total 11752, counts 0/0/0/9676/260/1816, validation not
+performed, cap 2, active 1/2, slot 0 aether pid 18380 job `-`, no compat
+write; stats/path exit 0 (accepted NFSv4.2 found-4/expected-3 warning). Aether:
+0.10.0/Python 3.13.7/ctranslate2 4.8.3/ROCm preserved/config `e4d37bcd...`;
+worker PID 18380 active/enabled `NRestarts=0`, state `aether-18380` slot 0
+current null, locks only shared+slot-0 by 18380, ROCm maps/fds/runtime probe
+`amd-rocm`, NFSv3 hard/TCP/local_lock=none, kernel clean and journal
+startup/logging/yt-dlp/idle unload only. Five timed default status runs:
+`522.367, 482.928, 455.269, 439.112, 458.298 ms`, all exit 0, stderr empty,
+<2 s with same expected output; stats/path exit 0. Cross-host before/after
+manifests identical and unchanged: state records sha `7f1a9eb1...` (11,752
+lines), reservations sha `46df06da...` (13,556 lines), metadata TSV unchanged,
+transcripts-root listing sha `f6cdc2a0...`; compatibility `batch_status.json`
+unchanged `c67329e0...` mode 664 size 3,792,914 same mtime, only
+`batch_status.json` matches `batch_status*`; preserved failed record
+`e30a56f8...` and reservation `a703b4cf...` unchanged. Minion final
+validation had two offline harness parsing failures only (rich-table/comma
+parsing and listing path typo); raw five runs preserved, no extra runs, final
+corrected offline validation passed. Aether pre-status inline probe wrong
+helper name (`ImportError` preserved; corrected runtime probe saved);
+acceptance monitor missed brief processing window and Aether-side marker
+writes failed harmlessly due missing Aether `acceptance/` dir, with evidence
+captured instead; neither affects result.
+
+**STOP boundary.** Task 047 updated and moved from `wip/` to `review/` with
+internal status `review`; ignored local-only `.local-transcribe-wip` retained.
+All three hosts are at `0.10.0` per verified evidence (Nomnom cited from
+approved local evidence with worker disabled/inactive and manual submissions
+suspended); Aether worker active idle PID 18380, Minion `ref-api` active PID
+2118744 and `refwatch` active PID 1894512; queue/compat/preserved-record
+invariants intact. No application source, tests, dependency, version, ROCm,
+NFS, SSH, queue mutation, merge, tag, publication, or branch cleanup changes
+occurred. STOP for coordinator review.
