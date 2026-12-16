@@ -4160,3 +4160,85 @@ completed task location, and branch cleanup verified. No application changes,
 version bump, package rebuild, release tag, package publication, service
 restart, queue mutation, or host configuration changes were performed.
 **Task 047 CLOSED.**
+
+## Task 048 / ROCM-STABILITY-048 — Read-only Aether ROCm worker stability investigation, 2026-12-16, OpenCode
+
+**Scope/status.** Read-only investigation of historical Aether worker instability
+from 2026-10-19 through 2026-12-16 on branch
+`investigate/rocm-worker-stability` from `main` `f431c04d2df5ff9ec9db661c6662ad1c1137ce97`.
+No production service, worker, config, package, ROCm library, NFS, queue, or
+clock changes; no GPU transcription/reproduction. Raw host evidence retained
+outside Git under
+`/home/draeician/.local/share/local-transcribe/deploy-artifacts/20261215T0040Z-v0.10.0/evidence/task048-rocm-stability-20261216T1410Z/`;
+sanitized report committed at `docs/QUEUE_ROCM_WORKER_STABILITY_048.md`.
+
+**Baseline / final health.** Aether: Ubuntu 25.10 kernel `6.17.0-41-generic`,
+GMKtec `NucBox_EVO-X2` BIOS `EVO-X2 1.05`, Ryzen AI MAX+ 395 / Radeon 8060S
+`gfx1151`, VRAM `103,079,215,104` B, cmdline `amd_iommu=off
+ttm.pages_limit=33554432 ttm.page_pool_size=33554432 amdgpu.gttsize=81920`;
+`local-transcribe 0.10.0`, Python `3.13.7`, `faster-whisper 1.2.1`,
+`ctranslate2 4.8.3`, `rocm-sdk-core 7.13.0a20260515`; pipx ROCm SDK libs plus
+mapped `/opt/rocm-7.2.0/lib/librocm-core.so.1.0.70200`, no `LD_LIBRARY_PATH`,
+backend `amd-rocm`; worker PID `18380` started `2026-12-16T04:06:01Z`,
+active/running/enabled, `NRestarts=0`, `Result=success`,
+`Restart=on-failure` 10s, no drop-ins, limits infinity; baseline RSS ~894 MB,
+VmHWM ~2.36 GiB, swap 0, shared `worker.lock` + exclusive `slot-0.lock`,
+`/dev/kfd` + render node open, 339 ROCm maps. Config sha
+`e4d37bcd...`, `max_workers: 2`, `expected_nfs_version: 3`, NFSv3 hard/TCP
+`local_lock=none`, NFS server clock ~6h07m behind client (not modified).
+`strata` PID `104831` since Oct 30 19:51:44 uses ~66.95 GB VRAM/100% GPU;
+worker ~255.7 MB VRAM. Queue baseline pending/processing/retry 0, completed
+9678, failed 260, cancelled 1816, cap 2, active 1/2; manifest sha `c506115e...`,
+state sha `20913077...`, compat `batch_status.json` `c67329e0...`. Final
+snapshot `15:27Z`: healthy PID 18380 `NRestarts=0`, MemoryCurrent ~654 MB,
+MemoryPeak ~2.30 GiB, swap 0; normal producer activity during observation
+(pending 76–85, processing 1, completed 9684, failed/cancelled unchanged),
+one normal idle unload `14:55:31Z`, no new failure/kernel GPU error; preserved
+failed record (`3ae4d3b8-...`, sha `e30a56f8...`) and reservation (`a703b4cf...`)
+unchanged; config unchanged.
+
+**Deduplicated timeline.** Retained worker journal (19,708 lines, Oct 19
+22:04–Dec 16 12:53) yields 147 unique systemd failure timestamps: 74 config
+exit-code (Oct 19 22:04–22:16, `QueuePathError` missing queue path, resolved;
+CPU fallback warnings ended after ROCm restart 23:32); 29 early systemd OOM kills
+(Oct 20–24; peaks 1.6–2.1G mostly, Oct 24 16:56:29 event 62.1M/no PID —
+uncertain; kernel journal starts Oct 25 so early cause unavailable); 8
+kernel-matched high-memory OOM kills (Oct 31 3, Nov 5 2, Nov 19 3; worker
+anon-rss 24.6–27.3 GiB, total-vm 61–63 GiB, `oom_score_adj:200`, systemd peaks
+24.7–26.8G + swap 4.7–6.6G) tied to 3 long-audio (~9.4–9.9h) jobs retried 3x
+and failed; 36 ROCm core-dumps (Oct 28 03:18–Dec 14 22:24; Dec 7=6, Dec 11=1,
+Dec 14=3). Descriptor repeats; dedup by unique timestamp/PID. Every core-dump:
+ROCm `rocdevice.cpp:3576 Memory Fault Error` in CTranslate2 Thrust
+`__fill` kernel, `CUDA failed with error an illegal memory access` (23) or
+`device free failed: hipErrorIllegalAddress` (13), SIGABRT `code=dumped`;
+36 matched kernel amdgpu page-fault clusters (10 records each = 360 page-fault
+lines with `Process lt`), zero GPU reset/timeout; 35 recovered retry, 1 failed
+(`8116b2f4` Nov 5 04:51, 3/3; also had Nov 5 OOMs). All crashes 0.2–11.1 min
+after yt-dlp start; 32/36 blocks had idle unload, 4 none; unload neither
+necessary nor sufficient; crashes began before `strata` started.
+
+**Source review.** `__init__.py` import preloads ROCm via `hardware.prepare_gpu_runtime()`;
+`gpu_backend()` identifies `amd-rocm`; `resolve_device_and_compute()` sets
+`CT2_USE_CUDA=0` on CPU fallback; `ModelCache.maybe_unload_idle()` only drops
+reference (no explicit gc/accelerator free), called only on no-claimable path;
+`job_runner` `mark_used` in finally; worker catches Python `Exception` only
+(SIGABRT/SIGKILL/OOM rely on systemd restart), no custom worker SIGTERM/SIGINT
+handler, finally releases claims/slots/locks; NLM claim locks + recovery work.
+History: idle unload Oct 7 (`fe71870`/`16cf38c`) before ROCm backend/preload
+`601b7f8` Oct 19; v0.9.0 multi-worker/recovery `ceb869c`/`42d12b2` Nov 14
+(pre/post core-dumps); v0.10.0 `910937e` Dec 14 vs v0.9.0 only
+version/reporting/status/slot inspection/transcript helper, no worker/model/
+transcriber/job-runner/hardware behavior changes; Dec 14 core-dumps predate Dec
+16 v0.10.0 cutover. Confirmed proximate ROCm/HIP component attribution; trigger
+and early OOM cause remain unresolved; long-audio OOM correlation moderate.
+
+**Recommendation / checks / STOP.** Keep effective Aether concurrency at one
+active worker; do not start a second while `strata` and ROCm fault/long-audio
+OOM risk remain; if a guardrail is desired, lower `max_workers` 2→1 alone in a
+separately approved change, not bundled with ROCm/CTranslate2/idle-unload/
+strata. Next diagnostics after approval, one variable at a time: retain a core
+on next incidental fault; read-only library provenance check; isolated
+long-audio RSS characterization later. Only docs/task files changed; raw
+evidence outside Git; Task 048 moved to `review/` with internal status `review`
+and sanitized report added; branch commit pushed. **STOP for coordinator
+review.** No implementation, remediation, merge, release, or branch cleanup.

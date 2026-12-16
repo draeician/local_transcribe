@@ -1466,3 +1466,62 @@ verified final `main` HEAD, clean working tree, completed task location, and
 branch cleanup. No application changes, version bump, package rebuild, release
 tag, package publication, service restart, queue mutation, or host
 configuration changes were performed. **Task 047 CLOSED.**
+
+## 38. Task 048 Aether ROCm worker stability investigation (ROCM-STABILITY-048, 2026-12-16)
+
+**Decision: read-only investigation completed; no production changes; STOP for
+coordinator review.** Branch `investigate/rocm-worker-stability` from `main`
+`f431c04d2df5ff9ec9db661c6662ad1c1137ce97`; sanitized report
+`docs/QUEUE_ROCM_WORKER_STABILITY_048.md`. Raw/sensitive host evidence remains
+outside Git under the Task 048 artifact staging evidence directory.
+
+**Baseline / final.** Aether remained healthy throughout: v0.10.0, Python
+3.13.7, faster-whisper 1.2.1, ctranslate2 4.8.3, rocm-sdk-core 7.13.0a20260515,
+backend `amd-rocm`, worker PID 18380 started 2026-12-16T04:06:01Z,
+`NRestarts=0`, `Result=success`, `Restart=on-failure` 10s, no drop-ins,
+resource limits infinity, baseline VmHWM ~2.36 GiB/swap 0, final MemoryPeak
+~2.30 GiB/swap 0; config sha `e4d37bcd...`, `max_workers: 2`, NFSv3 hard/TCP;
+`strata` PID 104831 (since Oct 30 19:51:44) ~66.95 GB VRAM/100% GPU, worker
+~255.7 MB VRAM; NFS clock offset ~6h07m documented and clocks untouched.
+Queue baseline 0/0/0/9678/260/1816 (pending/processing/retry/completed/failed/
+cancelled), cap 2, active 1/2; final 76–85 pending/1 processing/9684 completed
+from normal producer/worker activity (not investigation mutation); preserved
+failed record `e30a56f8...`, reservation `a703b4cf...`, config, compatibility
+export unchanged.
+
+**Findings.** Retained worker journal deduplicates to 147 unique systemd failure
+events: 74 Oct 19 config exit-code failures (`QueuePathError` missing queue
+path; resolved, not ROCm); 29 early Oct 20–24 systemd OOM kills with 1.6–2.1G
+service peaks and missing kernel context (cause unresolved; one 62.1M event
+uncertain); 8 kernel-confirmed high-memory OOM kills Oct 31/Nov 5/Nov 19 with
+worker anon-rss 24.6–27.3 GiB, total-vm 61–63 GiB, `oom_score_adj:200`,
+24.7–26.8G systemd peaks + 4.7–6.6G swap, tied to three ~9.4–9.9h audio jobs
+retried 3x (long-audio correlation; exact allocator unproven; strata started
+just before series); and 36 ROCm/HIP core-dumps Oct 28–Dec 14 (Dec 7=6,
+Dec 11=1, Dec 14=3) with identical ROCm `Memory Fault Error` in CTranslate2
+Thrust `__fill` kernel, `CUDA failed ... illegal memory access` (23) or
+`device free failed: hipErrorIllegalAddress` (13), SIGABRT, 36 matched kernel
+amdgpu page-fault clusters (10 lines each = 360), zero GPU resets/timeouts,
+no retained cores; 35 retry/1 failed recovery. Idle unload not necessary or
+sufficient (32/36 blocks had unload, 4 none; crashes predate strata). Source:
+v0.10.0 did not change worker loop/model cache/transcriber/job-runner/hardware
+behavior vs v0.9.0; idle unload drops reference only; worker catches Python
+exceptions only and relies on systemd restart; NLM claim locks/recovery work.
+**Safest next diagnostic steps after approval, one variable at a time:** retain
+a coredump on next incidental fault; read-only provenance check of pipx ROCm
+7.13 SDK vs mapped `/opt/rocm-7.2.0` library; isolated long-audio RSS
+characterization later. Do not bundle runtime changes.
+
+**Concurrency recommendation.** Keep effective Aether worker concurrency at
+one active worker. Do not start a second worker while `strata` holds ~67 GB
+VRAM/100% GPU and ROCm/HIP fault plus long-audio OOM risk remain. Concurrency
+was not shown to cause past incidents (single active worker), but two workers
+would multiply host-memory/GPU worst cases. If a hard guardrail is desired,
+lower `max_workers` 2→1 alone in a separately approved change, not bundled with
+ROCm/CTranslate2/idle-unload/strata changes.
+
+**Task state / STOP.** Documentation-only commit pushed on
+`investigate/rocm-worker-stability`; Task 048 moved to `review/` with internal
+status `review`; raw evidence preserved outside Git, ignored local-only WIP
+marker never staged. **STOP for coordinator review.** No implementation,
+remediation, merge, release, or branch cleanup.
