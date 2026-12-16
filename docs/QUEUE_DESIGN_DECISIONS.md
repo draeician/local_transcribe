@@ -1613,3 +1613,49 @@ append-only journal (existing §38 preserved unchanged).
 review findings`; pushed on `investigate/rocm-worker-stability`; Task 048 stays
 in `.crules/tasks/review/` with internal status `review`. **STOP for coordinator
 review.** No implementation, remediation, merge, release, or branch cleanup.
+
+## 40. Task 048 approved final closure, normal merge, and cleanup (ROCM-STABILITY-048 closure, 2026-12-16)
+
+**Decision: coordinator approved Task 048 documentation-only closure, normal
+merge, and cleanup; Task 048 is CLOSED; no production changes; STOP after
+verified closure.** Coordinator independently reviewed the pushed correction
+commit, Task 048, investigation report, `HANDOFF.md`, and Decision Journal.
+Approved feature branch `investigate/rocm-worker-stability` at
+`0225d192947fec48255724d99b46d05ea7f07d5c`; expected `main`
+`f431c04d2df5ff9ec9db661c6662ad1c1137ce97`.
+
+**Preflight.** Fetched `origin`; verified feature HEAD and origin branch exactly
+`0225d192947fec48255724d99b46d05ea7f07d5c`, `main` and origin/main exactly
+`f431c04d2df5ff9ec9db661c6662ad1c1137ce97`, clean working tree/index except
+ignored local-only `.local-transcribe-wip`, and exactly two approved commits
+ahead of `main`: `763bd94adc5421a3c55a13add10195bb446d564b` (initial
+investigation report) and `0225d192947fec48255724d99b46d05ea7f07d5c`
+(coordinator review corrections). Read `AGENTS.md`, `project_spec.md`,
+`HANDOFF.md`, and Task 048.
+
+**Closure actions.** Moved Task 048 from
+`.crules/tasks/review/048-rocm-worker-stability.md` to
+`.crules/tasks/done/048-rocm-worker-stability.md`; set internal status `done`;
+recorded coordinator approval, closure scope, commit references, and retained
+investigation limitations; appended this §40 preserving all prior journal
+entries; updated `HANDOFF.md` with approval, completion state, verification,
+and final cleanup requirements; created/pushed focused closure commit on the
+approved feature branch; verified expected `main`, performed normal non-squash
+`--no-ff` merge preserving original investigation/correction commits, and pushed
+`main`; independently verified remote main contains approved commits and closure
+commit; then deleted merged remote and local feature branches, removed
+task-specific ignored `.local-transcribe-wip` marker, verified task in `done/`
+and absent from `review/`, `HANDOFF.md`/Decision Journal on remote main, and
+clean final working tree. All host-local investigation, production deployment,
+and rollback evidence preserved outside Git.
+
+**Constraints/limitations retained.** No application code, tests, dependencies,
+versions, worker concurrency, ROCm/libraries, NFS, queue data, services,
+coredump capture, package rebuild, release tag, publication, Task 049, or ROCm
+remediation changes. Investigation limitations unchanged from §38–§39/report:
+raw worker stream ends `2026-12-16T12:53:10Z` (kernel `04:27:49Z`), supplemental
+point-in-time post-cutoff evidence only; kernel retention starts
+`2026-10-25T15:27:57Z`; no retained cores/`coredumpctl`; NFS clock offset
+~6h07m; no per-process GPU utilization or per-job memory profile; no controlled
+reproduction or statistical association/causal exclusion. **Task 048 CLOSED.
+STOP; do not begin Task 049 or ROCm remediation.**

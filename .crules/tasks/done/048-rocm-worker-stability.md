@@ -3,9 +3,11 @@
 | Field | Value |
 |-------|-------|
 | **Task ID** | `ROCM-STABILITY-048` (Task 048) |
-| **Status** | `review` — read-only investigation complete; coordinator review corrections applied; STOP for coordinator review |
-| **Branch** | `investigate/rocm-worker-stability` |
+| **Status** | `done` — coordinator approved documentation-only final closure, normal merge, and cleanup; no production changes |
+| **Branch** | `investigate/rocm-worker-stability` (merged into `main` and cleaned up) |
 | **Base / Expected main** | `f431c04d2df5ff9ec9db661c6662ad1c1137ce97` |
+| **Approved feature HEAD** | `0225d192947fec48255724d99b46d05ea7f07d5c` |
+| **Approved commits ahead of main** | `763bd94adc5421a3c55a13add10195bb446d564b` (initial investigation report) and `0225d192947fec48255724d99b46d05ea7f07d5c` (coordinator review corrections) |
 | **Type** | `chore` (read-only stability investigation / sanitized report only) |
 | **Owner** | Minion OpenCode — ArliAI DeepSeek |
 | **Target host** | Aether (read-only; SSH BatchMode only) |
@@ -319,8 +321,61 @@ retention starts `2026-10-25T15:27:57Z`; no retained cores/`coredumpctl`; NFS
 clock offset ~6h07m; no per-process GPU utilization or per-job memory profiling;
 no controlled reproduction or statistical test.
 
-**Task state / STOP.** Task 048 remains in `.crules/tasks/review/` with internal
-status `review`; coordinator-review corrections committed as
+**Task state / STOP (pre-closure, superseded by approved final closure below).**
+At review completion Task 048 was in `.crules/tasks/review/` with internal status
+`review`; coordinator-review corrections were committed as
 `docs: address ROCm stability investigation review findings` and pushed on
-`investigate/rocm-worker-stability`. **STOP for coordinator review.** No
-implementation, remediation, merge, release, or branch cleanup.
+`investigate/rocm-worker-stability`. No implementation, remediation, merge,
+release, or branch cleanup was performed during the investigation.
+
+### Approved final closure (`ROCM-STABILITY-048`, 2026-12-16)
+
+**Coordinator approval: APPROVED — Task 048 documentation-only closure, normal
+merge, and cleanup.** Coordinator independently reviewed the pushed correction
+commit, Task 048, investigation report, `HANDOFF.md`, and Decision Journal.
+Approved feature branch/head: `investigate/rocm-worker-stability` at
+`0225d192947fec48255724d99b46d05ea7f07d5c`; expected `main`
+`f431c04d2df5ff9ec9db661c6662ad1c1137ce97`.
+
+- **Preflight verified:** fetched `origin`; branch HEAD/origin branch exactly
+  `0225d192947fec48255724d99b46d05ea7f07d5c`; `main`/origin main exactly
+  `f431c04d2df5ff9ec9db661c6662ad1c1137ce97`; working tree/index clean except
+  ignored local-only `.local-transcribe-wip`; exactly two approved commits
+  ahead of `main` (`763bd94adc5421a3c55a13add10195bb446d564b`,
+  `0225d192947fec48255724d99b46d05ea7f07d5c`); read `AGENTS.md`,
+  `project_spec.md`, `HANDOFF.md`, and this task.
+- **Closure scope:** documentation/task state only. Task moved from
+  `.crules/tasks/review/048-rocm-worker-stability.md` to
+  `.crules/tasks/done/048-rocm-worker-stability.md`; internal status changed to
+  `done`; coordinator approval and closure recorded; Decision Journal closure
+  entry appended preserving §38/§39; `HANDOFF.md` updated with approval,
+  completion state, verification, and final cleanup requirements; closure
+  commit created with a focused Conventional Commit and pushed to the existing
+  approved feature branch; normal non-squash `--no-ff` merge performed into
+  `main` preserving original investigation/correction commits; `main` pushed;
+  remote ancestry verified; merged remote and local feature branches and
+  task-specific ignored local WIP marker removed after verified remote-main
+  state; final tree clean and task present in `done/`, absent from `review/`.
+- **Commit references:** original investigation commit
+  `763bd94adc5421a3c55a13add10195bb446d564b`; review-correction commit
+  `0225d192947fec48255724d99b46d05ea7f07d5c`; closure commit created on the
+  approved branch and merged into `main` with both original commits retained in
+  ancestry (exact closure/merge SHAs reported in the closure completion record).
+- **No production or remediation changes:** no application code, tests,
+  dependencies, versions, worker concurrency, ROCm/libraries, NFS, queue data,
+  services, coredump capture, package rebuild, release tags, publication,
+  Task 049, or ROCm remediation changes. All host-local investigation,
+  production deployment, and rollback evidence preserved outside Git.
+- **Retained investigation limitations:** raw worker journal/application log
+  content ends `2026-12-16T12:53:10Z` and kernel content ends
+  `2026-12-16T04:27:49Z` (post-cutoff evidence is supplemental point-in-time
+  only); kernel retention starts `2026-10-25T15:27:57Z`; no retained cores /
+  `coredumpctl` absent; NFS server clock offset ~6h07m; no per-process GPU
+  utilization or per-job memory profiling; 36 native crashes share an observed
+  signature, not a controlled reproduction; no statistical association or
+  causal exclusion established for idle unload. Findings and recommendations in
+  the report/§38–§40 are preserved unchanged for future approved remediation
+  planning.
+
+**Task 048 CLOSED. STOP after verified closure; do not begin Task 049 or ROCm
+remediation.**
