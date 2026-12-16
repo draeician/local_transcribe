@@ -1427,3 +1427,42 @@ suspended); Aether worker active idle PID 18380, Minion `ref-api` active PID
 invariants intact. No application source, tests, dependency, version, ROCm,
 NFS, SSH, queue mutation, merge, tag, publication, or branch cleanup changes
 occurred. STOP for coordinator review.
+
+## 37. Task 047 coordinator approval and final closure (DEPLOY-0100, 2026-12-16)
+
+**Decision: APPROVED — production deployment attempt 2 succeeded; task
+closed.** Coordinator review approved branch `chore/deploy-v0.10.0` expected
+HEAD `b42d66930e06e45fcb25e0d1a8083d3d36da2ef1` against expected `main`
+`06a6f8786ec2326b5b00261f853d16848d64c82c` and authorized final closure:
+documentation updates, task move to `done/`, closure commit/push, normal
+non-squash merge into `main` without history rewriting, pushing/verifying
+`main`, removing local/remote feature branches and the task-specific WIP
+marker, and final state verification. Verified fetched branch/main state,
+clean working tree, and a documentation-only diff (task 047, `HANDOFF.md`,
+`docs/QUEUE_DESIGN_DECISIONS.md`; no application, tests, dependency, or
+version changes).
+
+**Closure record.** Coordinator approval of successful attempt 2 deployment
+was recorded in task 047, `HANDOFF.md`, and this journal: Minion/Aether/Nomnom
+verified at `0.10.0` (Nomnom from approved local evidence with the
+Drae-accepted cold-cache timing exception limited to observed Nomnom results),
+Aether ROCm smoke and single controlled acceptance passed, final verification/
+five-run status gates passed, and queue/compat/preserved failed-record
+invariants remained intact. Task 047 moved from `review/` to `done/` with
+internal status `done`.
+
+**Nomnom manual submissions.** Drae may resume normal Nomnom manual
+submissions. Nomnom remains at `0.10.0` with worker service
+`disabled`/`inactive`; closure made no host, service, configuration, or queue
+changes.
+
+**Evidence and constraints.** All deployment, rollback, incident, acceptance,
+sanitized evidence, and host-local artifacts are preserved; rollback artifacts
+retained. Closure pushed a documentation-only commit on `chore/deploy-v0.10.0`,
+merged the approved branch into `main` with `--no-ff` (normal non-squash merge,
+no history rewriting), pushed/verified `main` ancestry, removed the local and
+remote feature branches and the local-only `.local-transcribe-wip` marker, and
+verified final `main` HEAD, clean working tree, completed task location, and
+branch cleanup. No application changes, version bump, package rebuild, release
+tag, package publication, service restart, queue mutation, or host
+configuration changes were performed. **Task 047 CLOSED.**

@@ -4127,3 +4127,36 @@ cleanup changes occurred.
 `.crules/tasks/review/047-deploy-v0.10.0.md` with internal status `review`;
 ignored local-only `.local-transcribe-wip` retained. **STOP for coordinator
 review.** No merge into `main`, tag, publication, or branch cleanup.
+
+## Task 047 / DEPLOY-0100 — Coordinator approval and final closure, 2026-12-16, OpenCode
+
+**Coordinator review: APPROVED. Production deployment attempt 2 succeeded.**
+Approved branch `chore/deploy-v0.10.0` expected HEAD
+`b42d66930e06e45fcb25e0d1a8083d3d36da2ef1`, expected `main`
+`06a6f8786ec2326b5b00261f853d16848d64c82c`. Closure verified fetched branch/main
+state, clean working tree, and authorized documentation-only diff (task 047,
+`HANDOFF.md`, `docs/QUEUE_DESIGN_DECISIONS.md`; no application/tests/dependency/
+version changes).
+
+**Approval and closure actions.** Recorded coordinator approval of successful
+attempt 2 deployment (Minion/Aether/Nomnom `0.10.0` verified evidence, Aether
+ROCm smoke, single controlled acceptance, final verification/status gates,
+preserved queue/compat/failed-record invariants). Task 047 moved from
+`.crules/tasks/review/047-deploy-v0.10.0.md` to
+`.crules/tasks/done/047-deploy-v0.10.0.md` with internal status `done`;
+closure section appended to the task and Decision Journal §37 added. **Drae may
+resume normal Nomnom manual submissions**; Nomnom remains at `0.10.0` with
+worker service `disabled`/`inactive`, and closure made no host/service/config/
+queue changes. All deployment, rollback, incident, acceptance, sanitized
+evidence, and host-local artifacts remain preserved outside Git; rollback
+artifacts retained.
+
+**Merge and cleanup.** Closure commit pushed on `chore/deploy-v0.10.0`; the
+approved branch was merged into `main` with a normal non-squash `--no-ff`
+merge without rewriting history; `main` pushed and remote ancestry verified;
+completed local and remote feature branches and the task-specific local-only
+`.local-transcribe-wip` marker removed; final `main` HEAD, clean working tree,
+completed task location, and branch cleanup verified. No application changes,
+version bump, package rebuild, release tag, package publication, service
+restart, queue mutation, or host configuration changes were performed.
+**Task 047 CLOSED.**

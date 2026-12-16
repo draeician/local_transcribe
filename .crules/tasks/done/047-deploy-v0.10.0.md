@@ -3,7 +3,7 @@
 | Field | Value |
 |-------|-------|
 | **Task ID** | `DEPLOY-0100` |
-| **Status** | `review` — attempt 2 complete: Minion, Aether, and Nomnom verified at `0.10.0` (Nomnom local evidence with Drae-accepted cold-cache timing exception preserved); Aether isolated disposable-queue ROCm speech smoke passed; Aether worker restored unchanged and Minion `ref-api` resumed; exactly one controlled acceptance submission for `youtube:B-zN3MbwFTg` completed on the Aether production worker via ROCm with verified speech transcript; final verification and five timed default status runs passed on Minion and Aether with queue/compat/preserved-record invariants unchanged; Nomnom remains 0.10.0 with worker disabled/inactive and manual submissions suspended; task moved from `wip/` to `review/` — STOP for coordinator review |
+| **Status** | `done` — coordinator approved production deployment attempt 2 as successful on 2026-12-16 and authorized final closure/merge; Minion, Aether, and Nomnom verified at `0.10.0` (Nomnom local evidence with Drae-accepted cold-cache timing exception preserved); controlled acceptance for `youtube:B-zN3MbwFTg` passed and final verification completed; Drae may resume normal Nomnom manual submissions; merged into `main`; all deployment, rollback, incident, and acceptance evidence retained |
 | **Branch** | `chore/deploy-v0.10.0` |
 | **Base / Expected main** | `06a6f8786ec2326b5b00261f853d16848d64c82c` |
 | **Candidate source** | `910937e75fbe68ba6e8b638d983d7da1f931d001` |
@@ -1375,3 +1375,46 @@ ignored local-only `.local-transcribe-wip` marker remains retained.
 
 **STOP for coordinator review.** No merge into `main`, tag, publication, or
 branch cleanup was performed.
+
+## Coordinator approval and final closure (2026-12-16)
+
+**Decision: APPROVED — production deployment attempt 2 succeeded.** Coordinator
+review approved branch `chore/deploy-v0.10.0` at expected HEAD
+`b42d66930e06e45fcb25e0d1a8083d3d36da2ef1`, with expected `main`
+`06a6f8786ec2326b5b00261f853d16848d64c82c`, and authorized final closure:
+documentation updates, moving this task to `done/`, closure commit/push, a
+normal non-squash merge into `main` without rewriting history, pushing `main`
+with ancestry verification, removing the completed local/remote feature
+branches and task-specific WIP marker, and final state verification.
+
+Closure actions and authorization:
+
+- Verified fetched remote branch/main state, clean working tree, and
+  documentation-only branch diff (task 047, `HANDOFF.md`,
+  `docs/QUEUE_DESIGN_DECISIONS.md`; no application, test, dependency, or
+  version changes).
+- Recorded coordinator approval of successful production deployment attempt 2
+  across Minion, Aether, and Nomnom (`0.10.0` verified evidence), including
+  Aether ROCm smoke, single controlled acceptance completion, final
+  verification/status gates, and preserved queue/compat/failed-record
+  invariants.
+- **Nomnom manual submissions:** Drae may now resume normal Nomnom manual
+  submissions. Nomnom remains at `0.10.0` with worker service
+  `disabled`/`inactive`; this closure made no host, service, configuration, or
+  queue changes.
+- Updated `HANDOFF.md` and appended the closure decision to
+  `docs/QUEUE_DESIGN_DECISIONS.md`.
+- Preserved all deployment, rollback, incident, acceptance, sanitized evidence,
+  and host-local artifacts outside Git; no evidence or rollback artifact was
+  deleted or modified.
+- Committed and pushed the closure commit on `chore/deploy-v0.10.0`; merged the
+  approved branch into `main` with a normal non-squash `--no-ff` merge; pushed
+  `main` and verified remote ancestry; removed the completed local and remote
+  feature branches and the local-only `.local-transcribe-wip` marker; verified
+  final `main` HEAD, clean working tree, completed task location, and branch
+  cleanup.
+- No application changes, version bump, package rebuild, release tag, package
+  publication, service restart, queue mutation, or host configuration changes
+  were performed. Rollback artifacts were retained.
+
+**CLOSED — coordinator approved; production deployment attempt 2 successful.**
