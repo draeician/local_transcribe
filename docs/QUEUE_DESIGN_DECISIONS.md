@@ -976,3 +976,493 @@ historical Aether ROCm/OOM restart risk, 0.8.1 status compatibility-write
 hazard, rollback semantics, stale queue metadata). Production remains 0.9.0 on
 Nomnom/Aether and 0.8.1 on Minion; cutover still requires a separate authorized
 change window before any production execution.
+
+## 31. Task 047 v0.10.0 production cutover acceptance failure and rollback (DEPLOY-0100, 2026-12-15)
+
+**Decision.** Treat the failed production end-to-end acceptance test as a
+cutover abort trigger under the authorized failure procedure, preserve all
+evidence and queue records, quiesce producers, and roll back restored hosts
+using captured trees. Aether and Minion rollback checks passed; Nomnom remains
+at 0.10.0 with manual producers suspended and requires local operator rollback
+before any producer resume. Task remains in `wip/`; no merge, tag,
+publication, or application code change occurred.
+
+**Aether upgrade/smoke and production test.** Aether entry gate passed
+`2026-12-15T16:40:13Z`; exact offline 0.10.0 wheel upgrade succeeded with
+baseline 52/52, pinned wheel `b0d6fd78...`, ROCm pinned packages/libhsa intact,
+config `e4d37bcd...`, and isolated disposable-queue GPU smoke PASS
+(`amd-rocm`, one GPU, non-empty transcript, no CPU fallback, clean stderr/
+journal). Production worker restored 16:49:26 PID 4193014 slot 0; five timed
+default status runs 436–555 ms, `Worker cap: 2`, `Active workers: 1/2`, no
+compat write; Minion `ref-api` resumed 16:52:55 PID 1737423 `/health` OK with
+unchanged environment/config.
+
+Exactly one authorized production test was submitted via Minion ref-api
+`POST /urls` at 17:03:25Z: `youtube:ScMzIvxBSi4` (HTTP 200, status `added`,
+execution `3ae4d3b8-f5c4-4ba5-9f6f-cfb72b1f006f`). Pre-submission checks found
+no reservation, queue record, transcript, reference, or show-notes job for
+that source. Reservation `keys/youtube__ScMzIvxBSi4.json` was created
+17:03:32. The Aether 0.10 worker downloaded 94.32 s audio (754,172 bytes) and
+automatically attempted transcription three times; every attempt failed
+publish validation with `TranscriptPublishError: 'transcript' is empty`
+(terminal `failed/3ae4d3b8-f5c4-4ba5-9f6f-cfb72b1f006f.json`, attempts 3/3,
+`transcription_failed`, no output transcript). Audio was non-silent by level
+(`mean_volume -15.9 dB`) but yielded no transcribed speech. No GPU/ROCm/OOM/
+ABRT error or restart occurred (`NRestarts=0`). Acceptance failed because no
+successful non-empty record/transcript was produced; the single job's automatic
+retries and terminal failed record were preserved, `references.md` retains the
+queued placeholder row, and failed queue count is 259. No manual delete,
+purge, retry, repair, or record edit was done.
+
+**Rollback evidence and result.** Quiesced Minion `ref-api` at 17:11:07
+(inactive/dead; `refwatch` active PID 2176; Nomnom manual freeze remains) and
+stopped Aether worker cleanly at 17:11:10 (no lock holders, lock files
+preserved). Aether restored from captured 0.9.0 tree (`00b715ef...`), baseline
+52/52 OK, metadata `169dc7b2...`, CLI/metadata 0.9.0, full freeze matches
+baseline, config `e4d37bcd...` and ROCm/libhsa unchanged; restored 0.9.0 worker
+active PID 1683 at 17:13:13 with expected shared/slot-0 locks, state
+`aether-1683` slot 0 current null; isolated restored-0.9 GPU smoke PASS
+(`gpu_runtime_ok=true`, `gpu_backend=amd-rocm`, non-empty transcript, empty
+stderr, clean journal). Minion restored from captured 0.8.1 tree
+(`d4ef974b...`), baseline 51/51 OK, metadata `6d2bd194...`, CLI/metadata
+0.8.1, full freeze matches baseline; original config restored from protected
+rollback copy (`bc415d3a...`, size 150/mode 664; 0.10 config `5cff2b4d...`
+preserved outside Git as pre-rollback evidence); NFSv4.2 unchanged; `ref-api`
+remains stopped; no 0.8.1/0.9.0 status run on production. Queue UUID/counts,
+failed test record (`e30a56f8...`), reservation (`a703b4cf...`), lock files,
+and `batch_status.json` (`d9151de1...`) preserved unchanged. Evidence:
+`BASE/evidence/cutover-20261215T1639Z/` and
+`BASE/evidence/rollback-20261215T1711Z/`.
+
+**Nomnom and next action.** Nomnom remains 0.10.0 with manual producers
+suspended and worker disabled; remote Nomnom/SSH changes remain forbidden.
+Local operator must execute runbook §5 step 6 using host-local
+`nomnom:BASE/rollback-nomnom/` artifacts and verify invariants, keeping
+producers quiesced. Minion `ref-api` and Nomnom manual producers must not
+resume until all three hosts are restored to intended versions (runbook step
+7). Do not retry/repair/purge the failed production record without separate
+authorization. STOP for coordinator review.
+
+## 32. Task 047 rollback recovery and restored production availability (DEPLOY-0100, 2026-12-15)
+
+**Decision.** After coordinator acceptance of the Nomnom rollback checkpoint
+and confirmation that all three hosts were back to original versions, complete
+the rollback recovery by verifying Minion 0.8.1 and Aether 0.9.0 state,
+preserving queue invariants, starting Minion `ref-api.service`, and confirming
+health and restored production availability. Record this as a **successful
+rollback recovery**, explicitly distinct from the **unsuccessful v0.10.0
+deployment**, which remains aborted after its sole authorized acceptance test
+produced an empty transcript. Task remains in `wip/`; no re-upgrade, package
+replacement, worker restart, queue repair, new test job, merge, tag, or
+publication was authorized or performed.
+
+**Verification and recovery result.** Branch `chore/deploy-v0.10.0` was verified
+at remote `773e1fffa5ae621536fe46ea7f4c6b06cdd7b739` (`Already up to date`,
+local HEAD matched) with local-only ignored `.local-transcribe-wip` retained.
+Evidence: `BASE/evidence/recovery-20261215T1841Z/`. Minion reported CLI/
+metadata 0.8.1, installed tree baseline 51/51 OK, full freeze matches baseline,
+original config `bc415d3a...` (size 150/mode 664; no `max_workers`), NFSv4.2
+unchanged, no worker unit/process/lock holder; `refwatch` active PID 2176.
+Aether reported CLI/metadata 0.9.0, baseline 52/52 OK, full freeze matches
+baseline, config `e4d37bcd...` (size 269/mode 664), NFSv3 unchanged, ROCm
+stack unchanged (`ctranslate2 4.8.3`, `rocm-sdk-core` and
+`rocm-sdk-libraries-gfx1151` `7.13.0a20260515`, libhsa `97fbbeda...`); restored
+0.9.0 worker active PID 1683 (`NRestarts=0`) holding only expected shared
+`worker.lock` + exclusive `slot-0.lock`, state `aether-1683` slot 0, journal
+clean of ROCm/HIP/ABRT/OOM/GPU errors. Queue UUID
+`8c6fc098-8cbe-41ae-9689-dd759797a582`, counts at pre-start (pending 0,
+processing 0, retry 0, completed 9634, failed 259, cancelled 1816), preserved
+failed test record `e30a56f8...`, reservation `a703b4cf...`, lock files, and
+`batch_status.json` `d9151de1...` were unchanged. No older `lt status` was run
+against production and no test job was submitted.
+
+**Restore and live availability.** Minion `ref-api.service` was started at
+`2026-12-15T18:44:47Z` (active/running/enabled, MainPID 1811307,
+`NRestarts=0`); `/health` returned HTTP 200 `status: ok`; original
+`ref-api.env` (`c74ef198...`) and process `REF_*` environment matched exactly;
+external `~/.local/bin/lt` reported 0.8.1 and ref-api's venv could not import
+`local_transcribe`; `refwatch` remained active PID 2176. Starting `ref-api`
+resumed normal producer traffic and restored 0.9.0 worker consumption (expected
+restored availability, not an unauthorized queue change or manual test): by
+`18:52:19Z` live counts were pending 5, processing 1, retry 1, completed 9637,
+failed 259, cancelled 1816, with new normal jobs completing and one normal
+retryable yt-dlp HTTP 403 rate-limit retry. Preserved failed test record,
+reservation, and `batch_status.json` hashes remained unchanged; only Aether
+PID 1683 and expected locks were present; no new ROCm/GPU errors or additional
+workers appeared. Production availability is restored at original versions
+(Minion 0.8.1, Aether 0.9.0, Nomnom 0.9.0 per accepted rollback checkpoint);
+the record remains in `wip/` for coordinator review and STOP.
+
+## 33. Task 047 failed test-source investigation (DEPLOY-0100, 2026-12-15)
+
+**Decision and classification.** The failed acceptance job
+`youtube:ScMzIvxBSi4` (execution `3ae4d3b8-f5c4-4ba5-9f6f-cfb72b1f006f`) is
+classified **`Unsuitable test audio`**. The downloaded audio is non-speech
+placeholder audio, and isolated 0.9.0 and 0.10.0 behaved identically on the
+failed source and a verified spoken-word fixture. There is no 0.10.0
+regression and no shared transcription limitation for normal speech. Task 047
+remains in `wip/`; no production package, service, queue, retry, repair,
+application-code, or additional production-test action was taken by this
+investigation. Preserved failed record (`e30a56f8...`) and reservation
+(`a703b4cf...`) were unchanged at `2026-12-15T19:50:26Z`.
+
+**Evidence and findings.** Evidence root outside Git:
+`BASE/evidence/investigation-20261215T1919Z/`. Original retained Aether audio
+`ScMzIvxBSi4.mp3` (mp3float 48 kHz stereo, 754,172 bytes, 94.285 s) sha256
+`8c7341660a8f1e7ecc1fed325c4b61597155ef1e748e8a7a746fa299d03b3904` matches
+source metadata describing a `Placeholder Video` made with Final Cut Pro X for
+website mockups (placeholder/lipsum/lorem tags). Signal analysis: RMS -13.55
+dBFS, spectral centroid median 52.9 Hz, 300–3400 Hz energy ratio median
+0.0087; Silero VAD measured `duration_after_vad = 0.0 s` of 94.285 s in both
+versions. Source diff `42d12b2..910937e` changed only `__init__.py`, `cli.py`,
+`queue_reporting.py`, `transcript_publish.py` (canonical filename helper only),
+`worker_slots.py` (`processing_owner_fallback` only), and `pyproject.toml`;
+no download, decode, VAD, model-selection, transcription, or job-option code
+changed. Isolated `v090` (0.9.0 tree from rollback tarball) and `v010` (0.10.0
+wheel) venvs used the same Minion dependency base (Python 3.14.4,
+`ctranslate2 4.8.5`, `faster_whisper 1.2.1`), identical medium model
+(`model.bin` sha256 `9b45e100...`), CPU `int8`, automatic language,
+`beam_size=5`, default VAD true, and identical audio bytes.
+
+**Direct and worker comparison.** Medium/default VAD true returned zero
+segments and empty transcript on the failed MP3 in both versions; VAD false
+returned only the same low-confidence `" Thank you."` hallucination at 90–92 s
+(`no_speech_prob 0.8688`, `avg_logprob -0.9638`) in both; tiny with VAD
+true/false returned zero segments in both. A new ffmpeg `flite` voice `rms`
+fixture `known_speech.wav` (16 kHz mono pcm_s16le, 7.01 s, sha256
+`0cadccb471a6d331319f11de8fcc746d817091ab58a534c6aef901d159790bfc`) with
+expected text `The quick brown fox jumps over the lazy dog. This is a clear
+speech sample for transcription testing.` was transcribed exactly by both
+versions; prior `speech.wav` (`78b2c88f...`) also produced identical output in
+both. Disposable NFSv3 worker queues (removed after evidence capture) completed
+`known_speech.wav` in 1/3 attempts with the exact transcript in both versions,
+while `ScMzIvxBSi4.mp3` entered retry 1/3 with
+`transcription_failed: 'transcript' is empty` and no published output in both,
+reproducing the production `TranscriptPublishError` traceback. The production
+test selected an unsuitable placeholder source; v0.10.0 behavior matches
+v0.9.0 and the deployment remains aborted/unsuccessful and rolled back. STOP
+for coordinator review.
+
+## 34. Task 047 attempt 2 prevalidation and Minion checkpoint (DEPLOY-0100, 2026-12-15/16)
+
+**Decision and scope.** Attempt 2 resumed from verified remote HEAD
+`257d075c431a18bf6a0b72164dc4274e54a9f4bb`, retained the ignored local-only
+`.local-transcribe-wip` marker, and reused the verified 0.10.0 wheel sha256
+`b0d6fd78cf9d71d2799084c5a95234771d1c52887da3d3581ded2eb927d330c6` (source
+`910937e75fbe68ba6e8b638d983d7da1f931d001`) with no rebuild, version bump,
+code, or dependency change. Evidence root outside Git:
+`BASE/evidence/attempt2-20261215T2213Z/`. Production remained untouched
+through prevalidation and fresh entry gates.
+
+**Acceptance-source prevalidation passed before production interruption.**
+`youtube:B-zN3MbwFTg` (`Journey and Trip - English In A Minute`, BBC Learning
+English, 65 s) was absent from production reservations/transcripts/queue;
+manual `en-GB` captions and the official BBC transcript agreed exactly
+(expected text sha256 `07911119...`). Downloaded on Aether with
+production-like yt-dlp `2026.08.19` flags (Minion lacks `ffmpeg`/`ffprobe`;
+nothing installed); preserved MP3 fixture 629,804 bytes, 65.085542 s, sha256
+`9d9ce993b294164e73729300e6ebcf683ddf1673eecf98c2f0aa7ac2a1839bad`.
+Isolated 0.10.0 CPU/int8 medium probe on Minion (`ctranslate2 4.8.5`,
+`faster_whisper 1.2.1`) produced 11 non-empty segments, detected `en`
+0.9995, `duration_after_vad` 62.352 s, 137/145 expected words matched
+(94.48%; differences `Sian`→`Sean` twice, `weekend`→`weekends`, punctuation/
+quote normalization). A disposable NFSv3 worker queue on Aether (isolated
+`nice -n 10`, HOME/XDG/scratch, extracted 0.10.0 wheel, Python 3.13.7,
+yt-dlp `2026.08.19`, `ctranslate2 4.8.3`, medium CPU/int8, unique queue UUID
+`d9942cb0-...`) enqueued and completed execution
+`8cc96857-09df-4d6d-94af-58a9a4926cec` in 1/3 attempts, publishing
+speech-matching transcript sha256 `ffaa305e...`; queue/scratch removed after
+copy. CPU/int8 was used instead of production Aether ROCm GPU to avoid
+competing with production; backend difference documented. During scratch
+setup, the Aether mirrored staging wheel at `BASE/dist` was accidentally
+removed by scratch wheel cleanup and restored byte-identically from Minion
+`BASE/dist` with matching sha256; staging-only, no production file/service/
+queue affected.
+
+**Fresh entry gates and Nomnom freeze passed.** Minion gate
+`2026-12-15T22:25:16Z`: `0.8.1`, Python 3.14.4, baseline 51/51 OK, non-local
+freeze diff empty, config `bc415d3a...`, NFSv4.2 mount, `ref-api` active PID
+1811307 and `/health` OK, `refwatch` active PID 1894512, no worker unit,
+queue UUID `8c6fc098-8cbe-41ae-9689-dd759797a582`, counts pending 17/
+processing 1/retry 0/completed 9658/failed 259/cancelled 1816; preserved failed
+test record `e30a56f8...`, reservation `a703b4cf...`, and acceptance absence
+matched; artifacts/rollback verified. Aether gate `22:26:37Z`: `0.9.0`,
+Python 3.13.7, baseline 52/52 OK, freeze diff empty, config `e4d37bcd...`
+(NFSv3 hard/TCP, path/UUID, `max_workers: 2`), injected `ctranslate2 4.8.3`,
+ROCm `7.13.0a20260515`, libhsa `97fbbeda...`; worker active PID 1683
+`NRestarts=0`, only expected locks held by 1683, journal/kernel scans no
+ROCm/HIP/ABRT/OOM/GPU errors; counts pending 16/processing 1/completed 9659/
+failed 259/cancelled 1816. Nomnom local preflight was coordinator-mediated
+(no SSH): technical gates passed (`0.9.0`, 96/96 hashes, deps, rollback,
+wheel sha, config/UUID/NFSv3/`max_workers: 2`, worker disabled/inactive, no
+active local producers/ref/timers/cron), evidence
+`nomnom:BASE/evidence/attempt2-nomnom-preflight-20261216T0027Z/`; Drae
+explicitly confirmed manual submissions suspended. Coordinator disclosed and
+accepted as non-blocking an accidental Nomnom-local 0.9.0 `lt status`
+compatibility-file write (unquoted heredoc); production queue/locks/compat
+unchanged; local evidence/file preserved without cleanup. Current
+`batch_status.json` baseline had changed under normal restored traffic to
+sha256 `c67329e03d1f6f94912ee921800b0ceb66e5e6fc0dfa5aa261e7b7dc8cc9c2ef`
+(3,792,914 bytes, mode 664, mtime `2026-12-15 13:00:40 UTC`) and was tracked
+fresh.
+
+**Quiesce and Minion upgrade passed.** Queue drained before mutation at
+`2026-12-16T01:21:00Z` (pending 0, processing 0, retry 0; completed 9675,
+failed 260, cancelled 1816; worker current null). Minion `ref-api.service`
+stopped cleanly at `01:21:36Z` (exit 0; inactive/dead MainPID 0,
+`Result=success`, `ExecMainStatus=15`); `refwatch` remained active PID
+1894512; waiting `ref` PID 1290459 had no queue/transcript handles. Exact
+offline `pipx install --force --pip-args="--no-deps --no-index"
+"$BASE/dist/local_transcribe-0.10.0-py3-none-any.whl"` exit 0 at `01:22:44Z`;
+CLI/metadata `0.10.0`, Python 3.14.4, `ctranslate2 4.8.5`,
+`faster_whisper 1.2.1`, only 0.10.0 dist-info, non-local freeze diff empty,
+pipx metadata updated, shim unchanged. Only authorized config change at
+`01:24:12Z`: added `queue.max_workers: 2` (diff one line; YAML semantics only
+that addition), config sha `bc415d3a...`→`5cff2b4d...` matching the prior
+authorized 0.10 config baseline. Five timed default `lt status` runs at
+`01:24:52Z` exited 0 with empty stderr in `699.0/664.2/649.2/685.5/670.0 ms`,
+reporting Total 11,751, counts 0/0/0/9675/260/1816,
+`Transcript validation: not performed`, `Worker cap: 2`, `Active workers:
+1/2`, slot 0 aether pid 1683 job `-`; `batch_status.json` unchanged
+`c67329e0...`, transcripts-root listing unchanged, locks unchanged,
+`lt queue stats` exit 0, `lt queue path` exit 0 with expected NFSv4.2
+mismatch. Preserved failed record `e30a56f8...` and reservation `a703b4cf...`
+unchanged; acceptance absent. Final snapshots confirm Minion `ref-api`
+inactive/`refwatch` active, Aether `0.9.0` worker active idle `NRestarts=0`,
+queue idle, only shared/slot-0 locks held by PID 1683. Task 047 remains in
+`wip/`; no Aether upgrade, Nomnom remote change, production acceptance
+submission, additional worker, dependency install, ROCm/NFS/SSH change, queue
+mutation, merge, tag, publication, or branch cleanup occurred. STOP for
+coordinator review before Aether Phase 3 and final acceptance.
+
+## 35. Task 047 attempt 2 Nomnom upgrade checkpoint (DEPLOY-0100, 2026-12-16)
+
+**Decision and scope.** Proceeded with the explicitly delegated Nomnom-local
+0.10.0 upgrade only after re-verifying fresh entry gates at
+`2026-12-16T02:56:38Z` from branch/HEAD/origin
+`chore/deploy-v0.10.0` / `a6fade0df02e70b49c1ac681d6b05c2a0f3c9610`. Evidence
+outside Git:
+`nomnom:BASE/evidence/attempt2-nomnom-cutover-20261216T0253Z/`. Preserved the
+prior attempt-2 preflight incident evidence and the incident-affected local
+file `/home/draeician/references/transcripts/batch_status.json` untouched
+(`bd19ea1a...`).
+
+**Entry gates passed before mutation.** Installed `0.9.0`; 96/96 baseline
+hashes OK; rollback artifacts verified (tree tar.gz `a131dd5e...`, config
+`f5823f6c...`, pipx metadata `95ea8f0b...`, baseline `cda25a15...`);
+dependency inventory exact rollback match (55 lines / 54 non-local); config
+sha256 `f5823f6c56aded237daba1e9c75029194f027458a4bb89fb585e1385929a3a87`
+with production path/UUID/expected NFSv3/`max_workers: 2`; NFSv3
+hard/TCP/local_lock=none; worker service disabled/inactive MainPID 0; no active
+local producers/ref services/timers/cron; queue UUID
+`8c6fc098-8cbe-41ae-9689-dd759797a582` with counts pending 0, processing 0,
+retry 0, completed 9675, failed 260, cancelled 1816, total 11751; keys 13555;
+worker aether-1683 host aether pid 1683 slot 0 active current null; preserved
+failed record `e30a56f8...` and reservation `a703b4cf...` unchanged;
+acceptance source `youtube:B-zN3MbwFTg` absent; production `batch_status.json`
+`c67329e03d1f6f94912ee921800b0ceb66e5e6fc0dfa5aa261e7b7dc8cc9c2ef` unchanged.
+
+**Staging deviation.** `BASE/dist` did not exist at task start. The existing
+verified staging wheel, sdist, and `SHA256SUMS` at
+`/tmp/opencode/nomnom-task046` matched recorded hashes (`b0d6fd78...`,
+`07ee7e13...`, `33d5cfa8...`; `sha256sum -c` OK), were copied into
+`BASE/dist`, and used for the mandated upgrade path. This was staging
+restoration of the already verified candidate, not a rebuild or code/
+dependency change.
+
+**Upgrade and verification passed with timing deviation documented.** Exact
+offline command `pipx install --force --pip-args="--no-deps --no-index"
+"$BASE/dist/local_transcribe-0.10.0-py3-none-any.whl"` exited 0
+(`2026-12-16T02:57:36Z`–`02:57:40Z`), installing `0.10.0` under Python 3.12.3.
+CLI, importlib.metadata, module `__version__`, and `pip show` report `0.10.0`;
+only `local_transcribe-0.10.0.dist-info` present (96 files); non-local freeze
+unchanged (54 lines, sha256 `7580e462...`); pipx metadata updated
+`95ea8f0b...`→`2646e3c6...`; shim unchanged `9515280e...`; config
+byte-identical `f5823f6c...`; NFS unchanged; production `batch_status.json`
+unchanged `c67329e0...`; transcripts-root listing unchanged and only
+`batch_status.json` matching `batch_status*`, confirming no default
+compatibility write; preserved home incident file unchanged. Final queue clone
+audit showed zero counts delta, identical state manifest `4e781714...`, keys
+manifest `f830d26a...`, unchanged locks/worker/UUID, unchanged failed
+record/reservation, and absent acceptance source. Worker service remained
+disabled/inactive; no active producers/ref/consumers.
+
+**Status benchmark and deviation.** One untimed warm-up (1,947.173 ms) preceded
+the designated five timed default `lt status` runs: `414.275, 406.896, 405.749,
+412.485, 424.704 ms`, all <2 s, exit 0, stderr empty, with expected
+authoritative queue output, `Worker cap: 2`, `Active workers: 1/2`, slot 0
+aether pid 1683 job `-`, and no compatibility write message. Two earlier
+attempted five-run sets failed the <2 s threshold on cold-cache run 1 only
+(`2,300.113 ms` then `412.854/409.526/524.497/437.297 ms`; `2,218.851 ms` then
+`430.577/438.275/402.677/397.747 ms`); all runs exited 0 with empty stderr and
+correct output. Raw failed sets are preserved under `status-runs/` and
+`status-runs-set2/`; the passing steady set is under `status-runs-steady/`.
+The deviation is recorded for coordinator review rather than hidden or
+discarded.
+
+**STOP boundary.** Task 047 remains in `wip/`. Minion and Nomnom are verified
+at `0.10.0`; Aether remains at `0.9.0` worker active idle PID 1683; Nomnom
+worker service remains disabled/inactive and manual submissions remain
+suspended; Minion `ref-api` remains stopped. No Aether upgrade, dependency/
+config/queue/worker/producer change, SSH/NFS change, merge, tag, publication,
+branch cleanup, or unrelated cleanup occurred. STOP for coordinator review
+before Aether Phase 3 and final acceptance.
+
+## 36. Task 047 attempt 2 Aether cutover, acceptance, and final verification (DEPLOY-0100, 2026-12-16)
+
+**Decision and scope.** Proceeded with attempt 2 Aether cutover, isolated
+disposable-queue ROCm speech smoke, restoration, exactly one controlled
+acceptance request, and final verification from verified branch/HEAD/origin
+`chore/deploy-v0.10.0` / `06c3adad9bb079b5d2e1d51f74bd09b58e6a056a`.
+Evidence outside Git:
+`BASE/evidence/attempt2-aether-cutover-20261216T0356Z/`. Reused the verified
+0.10.0 wheel sha256
+`b0d6fd78cf9d71d2799084c5a95234771d1c52887da3d3581ded2eb927d330c6`
+(source `910937e75fbe68ba6e8b638d983d7da1f931d001`) without rebuild/version
+bump/application/dependency/ROCm/NFS/SSH changes.
+
+**Nomnom timing exception.** Drae explicitly accepted the observed Nomnom
+cold-cache `lt status` deviations (`2,300.113 ms`, `2,218.851 ms`) recorded in
+`nomnom:BASE/evidence/attempt2-nomnom-cutover-20261216T0253Z/`. The exception
+applies only to those observed Nomnom results; all original failed measurement
+sets and the passing steady-state set are preserved. It does not weaken any
+other gate: Minion and Aether final status runs were still required to pass
+strictly under 2 s with every measurement retained. Nomnom remains `0.10.0`
+with worker `disabled`/`inactive` and manual submissions suspended, per its
+approved local evidence; no SSH/remote access was used.
+
+**Aether entry gate, upgrade, and smoke passed.** Entry gate at
+`2026-12-16T03:57:19Z`: 0.9.0 baseline 52/52 OK, non-local freeze diff empty,
+config sha256
+`e4d37bcddbc8a03471264cdcb7b57e470a072d4f33ff8e6972b75d34e1e5c299`
+matching rollback copy with `max_workers: 2` and NFSv3 expectation, injected
+`ctranslate2 4.8.3`, `rocm-sdk-core`/`rocm-sdk-libraries-gfx1151`
+`7.13.0a20260515`, libhsa `97fbbeda...`, NFSv3
+hard/TCP/local_lock=none, queue counts 0/0/0/9675/260/1816 and keys 13555,
+worker PID 1683 holding only shared `worker.lock` + exclusive `slot-0.lock`,
+preserved failed record/reservation/compat unchanged, acceptance absent.
+Stopped worker cleanly at `03:58:45Z` with lock release and mode-0600 config
+baseline; exact offline command
+`pipx install --force --pip-args="--no-deps --no-index" "$BASE/dist/local_transcribe-0.10.0-py3-none-any.whl"`
+exit 0 at `03:59:03Z` (Python 3.13.7). Post-install: CLI/metadata/module
+`0.10.0`, only 0.10.0 dist-info, non-local freeze diff empty, config/shim/
+ROCm/libhsa preserved, GPU probe `amd-rocm`, queue/compat unchanged.
+Disposable-queue smoke under unique NFSv3 queue with isolated env passed:
+execution `303f08e2-aa72-4cd1-916c-e1da3b64842d`, completed 1/3 attempts,
+worker `aether:16405` slot 0, medium model explicit `device=rocm
+compute_type=auto`, exact 18/18 word match to verified `known_speech.wav`,
+ROCm maps/probes `amd-rocm`, production queue/compat/records untouched,
+cleanup `cleanup_ok`.
+
+**Restoration passed.** Aether worker restored unchanged at `04:06:01Z`:
+active/running/enabled PID 18380 `NRestarts=0`, state `aether-18380` slot 0
+current null, locks only shared `worker.lock` + exclusive `slot-0.lock`,
+cap 2/active 1/2, config `e4d37bcd...` unchanged. Minion `ref-api` restored
+unchanged at `04:08:21Z`: active/running/enabled PID 2118744 `NRestarts=0`,
+`/health` HTTP 200 version `1.6.12b1.dev157+gce7329976`, `ref-api.env` sha
+`c74ef198...` mode 600 and process env matched, ref-api venv cannot import
+`local_transcribe`, external `lt` shim points to pipx 0.10.0; `refwatch`
+remained active PID 1894512.
+
+**Single controlled acceptance passed.** One request submitted through
+Minion's actual ref-api production path at `04:10:33Z`–`04:10:40Z`: `POST
+http://127.0.0.1:8000/urls` for
+`https://www.youtube.com/watch?v=B-zN3MbwFTg`, curl exit 0, HTTP 200,
+`TIME_TOTAL=6.621771`, `status:"added"`, execution
+`06650af0-f0bc-47e4-a247-c90b4ceaf9b0`; reservation
+`keys/youtube__B-zN3MbwFTg.json` sha `5cae1132...`. Completed record sha
+`d2b579aa...` shows origin `ref`, priority 20, status `completed`, attempts
+1/3, worker `aether:18380` slot 0, created `04:10:38Z`, started `04:10:43Z`,
+completed `04:10:52Z`, error null, medium/auto/auto, output path
+`/home/draeician/references/transcripts/B-zN3MbwFTg.json`. Worker maps/fds and
+runtime probe confirmed `amd-rocm` (`libamdhip64.so.7`, `libhipblas.so.3`,
+`libhipblaslt.so.1`, `librocblas.so.5`, `/dev/dri/renderD128`, `/dev/kfd`,
+`gpu_backend=amd-rocm`, runtime ok, resolve `cuda/float16`), `NRestarts=0`,
+journal/kernel clean since upgrade. Published transcript valid non-empty JSON
+962 bytes sha `ffaa305e...` at shared and Aether paths with correct metadata/
+duration and generation `1` archive matching; NFS server clock offset
+explains apparent pre-existing mtime. Independent BBC speech comparison: 145
+expected vs 144 actual words, 137 matched (94.48%), documented differences
+`Sian`→`Sean` twice, `weekend`→`weekends`, punctuation/quote/speaker-label
+normalization, plus minor punctuation vs prevalidation CPU while wording
+identical. Post-acceptance queue 0/0/0/9676/260/1816, keys 13556, single
+acceptance record/key/transcript; preserved failed record/reservation and
+compat unchanged; no retry/substitution/manual repair/duplicate.
+
+**Final verification passed.** Minion: 0.10.0/Python 3.14.4/ctranslate2
+4.8.5/config `5cff2b4d...`; `ref-api` PID 2118744 active/enabled
+`NRestarts=0`, `refwatch` PID 1894512 active; health OK/env matched/no import;
+no local worker unit. Five timed default status runs:
+`670.320, 701.584, 759.356, 690.164, 732.306 ms`, all exit 0, stderr empty,
+<2 s; authoritative Total 11752, counts 0/0/0/9676/260/1816, validation not
+performed, cap 2, active 1/2, slot 0 aether pid 18380 job `-`, no compat
+write; stats/path exit 0 (accepted NFSv4.2 found-4/expected-3 warning). Aether:
+0.10.0/Python 3.13.7/ctranslate2 4.8.3/ROCm preserved/config `e4d37bcd...`;
+worker PID 18380 active/enabled `NRestarts=0`, state `aether-18380` slot 0
+current null, locks only shared+slot-0 by 18380, ROCm maps/fds/runtime probe
+`amd-rocm`, NFSv3 hard/TCP/local_lock=none, kernel clean and journal
+startup/logging/yt-dlp/idle unload only. Five timed default status runs:
+`522.367, 482.928, 455.269, 439.112, 458.298 ms`, all exit 0, stderr empty,
+<2 s with same expected output; stats/path exit 0. Cross-host before/after
+manifests identical and unchanged: state records sha `7f1a9eb1...` (11,752
+lines), reservations sha `46df06da...` (13,556 lines), metadata TSV unchanged,
+transcripts-root listing sha `f6cdc2a0...`; compatibility `batch_status.json`
+unchanged `c67329e0...` mode 664 size 3,792,914 same mtime, only
+`batch_status.json` matches `batch_status*`; preserved failed record
+`e30a56f8...` and reservation `a703b4cf...` unchanged. Minion final
+validation had two offline harness parsing failures only (rich-table/comma
+parsing and listing path typo); raw five runs preserved, no extra runs, final
+corrected offline validation passed. Aether pre-status inline probe wrong
+helper name (`ImportError` preserved; corrected runtime probe saved);
+acceptance monitor missed brief processing window and Aether-side marker
+writes failed harmlessly due missing Aether `acceptance/` dir, with evidence
+captured instead; neither affects result.
+
+**STOP boundary.** Task 047 updated and moved from `wip/` to `review/` with
+internal status `review`; ignored local-only `.local-transcribe-wip` retained.
+All three hosts are at `0.10.0` per verified evidence (Nomnom cited from
+approved local evidence with worker disabled/inactive and manual submissions
+suspended); Aether worker active idle PID 18380, Minion `ref-api` active PID
+2118744 and `refwatch` active PID 1894512; queue/compat/preserved-record
+invariants intact. No application source, tests, dependency, version, ROCm,
+NFS, SSH, queue mutation, merge, tag, publication, or branch cleanup changes
+occurred. STOP for coordinator review.
+
+## 37. Task 047 coordinator approval and final closure (DEPLOY-0100, 2026-12-16)
+
+**Decision: APPROVED — production deployment attempt 2 succeeded; task
+closed.** Coordinator review approved branch `chore/deploy-v0.10.0` expected
+HEAD `b42d66930e06e45fcb25e0d1a8083d3d36da2ef1` against expected `main`
+`06a6f8786ec2326b5b00261f853d16848d64c82c` and authorized final closure:
+documentation updates, task move to `done/`, closure commit/push, normal
+non-squash merge into `main` without history rewriting, pushing/verifying
+`main`, removing local/remote feature branches and the task-specific WIP
+marker, and final state verification. Verified fetched branch/main state,
+clean working tree, and a documentation-only diff (task 047, `HANDOFF.md`,
+`docs/QUEUE_DESIGN_DECISIONS.md`; no application, tests, dependency, or
+version changes).
+
+**Closure record.** Coordinator approval of successful attempt 2 deployment
+was recorded in task 047, `HANDOFF.md`, and this journal: Minion/Aether/Nomnom
+verified at `0.10.0` (Nomnom from approved local evidence with the
+Drae-accepted cold-cache timing exception limited to observed Nomnom results),
+Aether ROCm smoke and single controlled acceptance passed, final verification/
+five-run status gates passed, and queue/compat/preserved failed-record
+invariants remained intact. Task 047 moved from `review/` to `done/` with
+internal status `done`.
+
+**Nomnom manual submissions.** Drae may resume normal Nomnom manual
+submissions. Nomnom remains at `0.10.0` with worker service
+`disabled`/`inactive`; closure made no host, service, configuration, or queue
+changes.
+
+**Evidence and constraints.** All deployment, rollback, incident, acceptance,
+sanitized evidence, and host-local artifacts are preserved; rollback artifacts
+retained. Closure pushed a documentation-only commit on `chore/deploy-v0.10.0`,
+merged the approved branch into `main` with `--no-ff` (normal non-squash merge,
+no history rewriting), pushed/verified `main` ancestry, removed the local and
+remote feature branches and the local-only `.local-transcribe-wip` marker, and
+verified final `main` HEAD, clean working tree, completed task location, and
+branch cleanup. No application changes, version bump, package rebuild, release
+tag, package publication, service restart, queue mutation, or host
+configuration changes were performed. **Task 047 CLOSED.**
