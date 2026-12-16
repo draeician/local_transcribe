@@ -1466,3 +1466,196 @@ verified final `main` HEAD, clean working tree, completed task location, and
 branch cleanup. No application changes, version bump, package rebuild, release
 tag, package publication, service restart, queue mutation, or host
 configuration changes were performed. **Task 047 CLOSED.**
+
+## 38. Task 048 Aether ROCm worker stability investigation (ROCM-STABILITY-048, 2026-12-16)
+
+**Decision: read-only investigation completed; no production changes; STOP for
+coordinator review.** Branch `investigate/rocm-worker-stability` from `main`
+`f431c04d2df5ff9ec9db661c6662ad1c1137ce97`; sanitized report
+`docs/QUEUE_ROCM_WORKER_STABILITY_048.md`. Raw/sensitive host evidence remains
+outside Git under the Task 048 artifact staging evidence directory.
+
+**Baseline / final.** Aether remained healthy throughout: v0.10.0, Python
+3.13.7, faster-whisper 1.2.1, ctranslate2 4.8.3, rocm-sdk-core 7.13.0a20260515,
+backend `amd-rocm`, worker PID 18380 started 2026-12-16T04:06:01Z,
+`NRestarts=0`, `Result=success`, `Restart=on-failure` 10s, no drop-ins,
+resource limits infinity, baseline VmHWM ~2.36 GiB/swap 0, final MemoryPeak
+~2.30 GiB/swap 0; config sha `e4d37bcd...`, `max_workers: 2`, NFSv3 hard/TCP;
+`strata` PID 104831 (since Oct 30 19:51:44) ~66.95 GB VRAM/100% GPU, worker
+~255.7 MB VRAM; NFS clock offset ~6h07m documented and clocks untouched.
+Queue baseline 0/0/0/9678/260/1816 (pending/processing/retry/completed/failed/
+cancelled), cap 2, active 1/2; final 76–85 pending/1 processing/9684 completed
+from normal producer/worker activity (not investigation mutation); preserved
+failed record `e30a56f8...`, reservation `a703b4cf...`, config, compatibility
+export unchanged.
+
+**Findings.** Retained worker journal deduplicates to 147 unique systemd failure
+events: 74 Oct 19 config exit-code failures (`QueuePathError` missing queue
+path; resolved, not ROCm); 29 early Oct 20–24 systemd OOM kills with 1.6–2.1G
+service peaks and missing kernel context (cause unresolved; one 62.1M event
+uncertain); 8 kernel-confirmed high-memory OOM kills Oct 31/Nov 5/Nov 19 with
+worker anon-rss 24.6–27.3 GiB, total-vm 61–63 GiB, `oom_score_adj:200`,
+24.7–26.8G systemd peaks + 4.7–6.6G swap, tied to three ~9.4–9.9h audio jobs
+retried 3x (long-audio correlation; exact allocator unproven; strata started
+just before series); and 36 ROCm/HIP core-dumps Oct 28–Dec 14 (Dec 7=6,
+Dec 11=1, Dec 14=3) with identical ROCm `Memory Fault Error` in CTranslate2
+Thrust `__fill` kernel, `CUDA failed ... illegal memory access` (23) or
+`device free failed: hipErrorIllegalAddress` (13), SIGABRT, 36 matched kernel
+amdgpu page-fault clusters (10 lines each = 360), zero GPU resets/timeouts,
+no retained cores; 35 retry/1 failed recovery. Idle unload not necessary or
+sufficient (32/36 blocks had unload, 4 none; crashes predate strata). Source:
+v0.10.0 did not change worker loop/model cache/transcriber/job-runner/hardware
+behavior vs v0.9.0; idle unload drops reference only; worker catches Python
+exceptions only and relies on systemd restart; NLM claim locks/recovery work.
+**Safest next diagnostic steps after approval, one variable at a time:** retain
+a coredump on next incidental fault; read-only provenance check of pipx ROCm
+7.13 SDK vs mapped `/opt/rocm-7.2.0` library; isolated long-audio RSS
+characterization later. Do not bundle runtime changes.
+
+**Concurrency recommendation.** Keep effective Aether worker concurrency at
+one active worker. Do not start a second worker while `strata` holds ~67 GB
+VRAM/100% GPU and ROCm/HIP fault plus long-audio OOM risk remain. Concurrency
+was not shown to cause past incidents (single active worker), but two workers
+would multiply host-memory/GPU worst cases. If a hard guardrail is desired,
+lower `max_workers` 2→1 alone in a separately approved change, not bundled with
+ROCm/CTranslate2/idle-unload/strata changes.
+
+**Task state / STOP.** Documentation-only commit pushed on
+`investigate/rocm-worker-stability`; Task 048 moved to `review/` with internal
+status `review`; raw evidence preserved outside Git, ignored local-only WIP
+marker never staged. **STOP for coordinator review.** No implementation,
+remediation, merge, release, or branch cleanup.
+
+## 39. Task 048 coordinator review corrections: evidence quality and observation reconciliation (ROCM-STABILITY-048 correction, 2026-12-16)
+
+**Decision: apply documentation-only evidence-quality corrections from coordinator
+review; no production changes; Task 048 remains in `review/`; STOP for coordinator
+review.** Corrections apply across `docs/QUEUE_ROCM_WORKER_STABILITY_048.md`,
+`.crules/tasks/review/048-rocm-worker-stability.md`, `HANDOFF.md`, and this
+append-only journal (existing §38 preserved unchanged).
+
+**Corrections recorded.**
+1. **Final health observations reconciled:** `15:06:33Z`–`15:06:47Z` is a
+   separate interim interactive read-only observation (not saved as standalone
+   evidence, PID 18380 healthy `NRestarts=0`, MemoryCurrent `653,737,984` B,
+   MemoryPeak `2,298,322,944` B, swap 0; queue first read pending 76/processing
+   1/retry 0/completed 9684/failed 260/cancelled 1816, second read pending 85,
+   active job `4bd5ecf7-...`). The persisted final snapshot
+   `analysis/final-health-snapshot.txt` was captured `2026-12-16T15:27:04Z`
+   (PID 18380 healthy `NRestarts=0`, MemoryCurrent `675,065,856` B,
+   MemoryPeak `2,298,322,944` B, swap 0; queue pending 351/processing 1/retry
+   1/completed 9691/failed 262/cancelled 1816, cap 2, active 1/2, slot 0 job
+   `87eebbe0-...`, state hash `0cbf7854...`); preserved failed record
+   (`3ae4d3b8-...` sha `e30a56f8...`), reservation `a703b4cf...`, config
+   `e4d37bcd...`, and compatibility `c67329e0...` unchanged. No observation
+   after `15:27:04Z` is claimed; exact cause of the two additional failed and
+   one retry queue counts was not captured.
+2. **Coverage after the 12:53 UTC raw-log cutoff clarified:** raw worker journal
+   and application log content ends `2026-12-16T12:53:10Z`; raw kernel content
+   ends `2026-12-16T04:27:49Z`; there is no continuous post-cutoff raw stream.
+   Post-cutoff evidence is limited to supplemental point-in-time captures
+   `queue/before-snapshot.txt` (`14:15:18Z`),
+   `baseline/tool-availability-and-service.txt` (`14:15:18Z`),
+   `baseline/host-os-gpu-identity.txt` (`14:16:30Z`),
+   `baseline/packages-runtime-process.txt` (`14:16:30Z`),
+   `baseline/memory-gpu-consumers-queue.txt` (`14:16:30Z`),
+   `baseline/rocm-libraries-and-wrapper.txt` (`14:18:02Z`),
+   `logs/retention-and-sizes.txt` (`14:23:34Z`),
+   `coredump/coredump-and-apport-inventory.txt` (`14:24:43Z`),
+   `baseline/other-gpu-consumer-and-system.txt` (`14:32:08Z`), unsaved
+   interactive `15:06:33Z`–`15:06:47Z`, and `analysis/final-health-snapshot.txt`
+   (`15:27:04Z`). These support point-in-time statements only; no continuous
+   incident coverage between 12:53:10Z and 15:27:04Z is claimed.
+3. **Idle-unload findings qualified:** results are recorded log-line presence/
+   absence only: 32 of 36 core-dump process blocks contain at least one recorded
+   `Unloading idle model` line and 4 contain none; every block contains recorded
+   `Running yt-dlp CLI` starts; each crash followed last recorded yt-dlp start
+   by ~12s–42min. Absence of a recorded unload line is not proof no unload
+   occurred; no control group or statistical test was performed, so these
+   observations do not establish an association or support causal exclusion.
+4. **GPU utilization attribution corrected:** `rocm-smi` reports device-wide GPU
+   use 100%; KFD per-process VRAM allocation is ~66.95 GB
+   (`66,947,043,328` B) for `strata` PID 104831 and ~255.7 MB
+   (`255,729,664` B) for worker PID 18380, while per-process GPU utilization/
+   occupancy is `UNKNOWN`/not measured. Device-wide GPU use is not attributed to
+   `strata` alone.
+5. **Reproducible methodology and manifest preserved outside Git:** under
+   `/home/draeician/.local/share/local-transcribe/deploy-artifacts/20261215T0040Z-v0.10.0/evidence/task048-rocm-stability-20261216T1410Z/`,
+   `analysis/methodology.md`, executable `analysis/reproduce_incident_analysis.py`,
+   output `analysis/reconciliation-results.txt`, and full 19-entry
+   `evidence-sha256-manifest.txt` (manifest sha256 `ad1949c4...`) are retained
+   but not committed. The reproduction script reads raw worker/kernel journals,
+   extracts unique systemd failures, groups process blocks, checks signatures/
+   page-fault/OOM sets, and joins each core-dump failure to earliest next worker
+   start plus earliest recovery line within 120s, asserting 147 unique failures
+   (74 exit-code/37 oom-kill/36 core-dump), 36 unique jobs, 35 retry/1 failed
+   matching `analysis/crash-recovery-mapping.tsv` row-for-row, 360 page-fault
+   lines/36 clusters, 8 kernel OOM matches, and raw log bounds/counts. Legacy
+   intermediate `incident-events.tsv`/`incident-dedup.tsv` remain preserved but
+   are not authoritative for per-incident recovery destinations.
+6. **Native crash signature qualified:** the 36 ROCm/HIP core-dumps share one
+   observed signature across 36 incidents (repeat observation through Dec 14,
+   2026), not a controlled reproduction; no retained cores/`coredumpctl` and no
+   active fault reproduction.
+7. **Synchronization and verification:** report, task, `HANDOFF.md`, and this §39
+   synchronized; §38 preserved. Reproduction script -> `RECONCILIATION_OK`;
+   `sha256sum -c evidence-sha256-manifest.txt` -> 19/19 OK; documentation
+   consistency check passed; `git diff --check`/`git diff --cached --check`
+   clean; staged diff exactly 4 authorized docs/task files; repository
+   docs/secret/filename scan 0 real hits; ignored `.local-transcribe-wip`
+   updated UTC start `2026-12-16T16:07:19Z` and never staged; raw evidence outside
+   Git. Limitations retained: raw worker cutoff `12:53:10Z`, kernel cutoff
+   `04:27:49Z`, kernel retention starts `2026-10-25T15:27:57Z`, no cores, NFS
+   clock offset ~6h07m, no per-process GPU utilization or per-job memory
+   profile, no controlled reproduction.
+
+**Task state / STOP.** Commit message `docs: address ROCm stability investigation
+review findings`; pushed on `investigate/rocm-worker-stability`; Task 048 stays
+in `.crules/tasks/review/` with internal status `review`. **STOP for coordinator
+review.** No implementation, remediation, merge, release, or branch cleanup.
+
+## 40. Task 048 approved final closure, normal merge, and cleanup (ROCM-STABILITY-048 closure, 2026-12-16)
+
+**Decision: coordinator approved Task 048 documentation-only closure, normal
+merge, and cleanup; Task 048 is CLOSED; no production changes; STOP after
+verified closure.** Coordinator independently reviewed the pushed correction
+commit, Task 048, investigation report, `HANDOFF.md`, and Decision Journal.
+Approved feature branch `investigate/rocm-worker-stability` at
+`0225d192947fec48255724d99b46d05ea7f07d5c`; expected `main`
+`f431c04d2df5ff9ec9db661c6662ad1c1137ce97`.
+
+**Preflight.** Fetched `origin`; verified feature HEAD and origin branch exactly
+`0225d192947fec48255724d99b46d05ea7f07d5c`, `main` and origin/main exactly
+`f431c04d2df5ff9ec9db661c6662ad1c1137ce97`, clean working tree/index except
+ignored local-only `.local-transcribe-wip`, and exactly two approved commits
+ahead of `main`: `763bd94adc5421a3c55a13add10195bb446d564b` (initial
+investigation report) and `0225d192947fec48255724d99b46d05ea7f07d5c`
+(coordinator review corrections). Read `AGENTS.md`, `project_spec.md`,
+`HANDOFF.md`, and Task 048.
+
+**Closure actions.** Moved Task 048 from
+`.crules/tasks/review/048-rocm-worker-stability.md` to
+`.crules/tasks/done/048-rocm-worker-stability.md`; set internal status `done`;
+recorded coordinator approval, closure scope, commit references, and retained
+investigation limitations; appended this §40 preserving all prior journal
+entries; updated `HANDOFF.md` with approval, completion state, verification,
+and final cleanup requirements; created/pushed focused closure commit on the
+approved feature branch; verified expected `main`, performed normal non-squash
+`--no-ff` merge preserving original investigation/correction commits, and pushed
+`main`; independently verified remote main contains approved commits and closure
+commit; then deleted merged remote and local feature branches, removed
+task-specific ignored `.local-transcribe-wip` marker, verified task in `done/`
+and absent from `review/`, `HANDOFF.md`/Decision Journal on remote main, and
+clean final working tree. All host-local investigation, production deployment,
+and rollback evidence preserved outside Git.
+
+**Constraints/limitations retained.** No application code, tests, dependencies,
+versions, worker concurrency, ROCm/libraries, NFS, queue data, services,
+coredump capture, package rebuild, release tag, publication, Task 049, or ROCm
+remediation changes. Investigation limitations unchanged from §38–§39/report:
+raw worker stream ends `2026-12-16T12:53:10Z` (kernel `04:27:49Z`), supplemental
+point-in-time post-cutoff evidence only; kernel retention starts
+`2026-10-25T15:27:57Z`; no retained cores/`coredumpctl`; NFS clock offset
+~6h07m; no per-process GPU utilization or per-job memory profile; no controlled
+reproduction or statistical association/causal exclusion. **Task 048 CLOSED.
+STOP; do not begin Task 049 or ROCm remediation.**
