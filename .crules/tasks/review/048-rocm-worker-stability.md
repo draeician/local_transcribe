@@ -3,7 +3,7 @@
 | Field | Value |
 |-------|-------|
 | **Task ID** | `ROCM-STABILITY-048` (Task 048) |
-| **Status** | `review` — read-only investigation complete; STOP for coordinator review |
+| **Status** | `review` — read-only investigation complete; coordinator review corrections applied; STOP for coordinator review |
 | **Branch** | `investigate/rocm-worker-stability` |
 | **Base / Expected main** | `f431c04d2df5ff9ec9db661c6662ad1c1137ce97` |
 | **Type** | `chore` (read-only stability investigation / sanitized report only) |
@@ -12,6 +12,7 @@
 | **Coordinator host** | `minion-26` |
 | **Claimed** | 2026-12-16T14:10:00Z |
 | **Completed** | 2026-12-16T15:27Z |
+| **Review corrections** | 2026-12-16T16:33Z — documentation/evidence-quality corrections; Task 048 remains `review/` |
 | **Authorization** | Drae authorized a read-only investigation of historical Aether local_transcribe worker instability. |
 | **Artifact staging root** | `/home/draeician/.local/share/local-transcribe/deploy-artifacts/20261215T0040Z-v0.10.0` |
 
@@ -50,8 +51,11 @@ the artifact staging root; only sanitized summaries are committed.
 
 ### Baseline and final health
 
-Baseline captured read-only on Aether `2026-12-16T14:15Z–14:18Z`; final
-snapshot `2026-12-16T15:27Z` confirmed worker healthy and unchanged.
+Baseline/supplemental captures were read-only on Aether `2026-12-16T14:15:18Z`–
+`14:32:08Z`; an interim interactive read-only observation occurred
+`15:06:33Z`–`15:06:47Z` (not saved as standalone evidence); the persisted final
+snapshot `analysis/final-health-snapshot.txt` was captured
+`2026-12-16T15:27:04Z`.
 
 - Host: Ubuntu 25.10, kernel `6.17.0-41-generic`, GMKtec `NucBox_EVO-X2`,
   BIOS `EVO-X2 1.05`, AMD Ryzen AI MAX+ 395 / Radeon 8060S `gfx1151`,
@@ -72,51 +76,111 @@ snapshot `2026-12-16T15:27Z` confirmed worker healthy and unchanged.
 - Worker baseline: RSS `894460 kB`, VmHWM `2356392 kB`, cgroup memory
   `492396544` B, swap 0; local flock, shared POSIX READ `worker/worker.lock`,
   exclusive WRITE `slot-0.lock`; `/dev/kfd` + `/dev/dri/renderD128` open;
-  339 ROCm/HIP maps. Final: `MemoryCurrent=653,737,984` B,
-  `MemoryPeak=2,298,322,944` B, swap 0, state heartbeat current, active 1/2.
+  339 ROCm/HIP maps.
 - Config/flags: sha256
   `e4d37bcddbc8a03471264cdcb7b57e470a072d4f33ff8e6972b75d34e1e5c299`,
   `max_workers: 2`, `expected_nfs_version: 3`, queue path/UUID unchanged; NFSv3
   hard/TCP `local_lock=none`; NFS server clock ~6h07m behind client; clocks not
-  modified. Preserved failed record (`3ae4d3b8-...json`, sha
-  `e30a56f8...`) and reservation (sha `a703b4cf...`) unchanged; compatibility
-  `batch_status.json` unchanged `c67329e0...`.
-- Other GPU consumer: `strata` PID `104831`, started Oct 30 19:51:44,
-  ~66.95 GB VRAM, GPU use 100%; also opens `/dev/kfd` and render node.
-  Worker uses ~255.7 MB VRAM; no interference performed.
+  modified.
+- Other GPU consumer: `strata` PID `104831`, started Oct 30 19:51:44, KFD
+  per-process VRAM allocation ~66.95 GB (`66,947,043,328` B); also opens
+  `/dev/kfd` and render node. `rocm-smi` reported device-wide GPU use 100%;
+  KFD CU occupancy is `UNKNOWN`, so per-process GPU utilization attributable to
+  `strata` was not measured. Worker KFD VRAM ~255.7 MB (`255,729,664` B); no
+  interference performed.
 - Queue baseline: pending 0, processing 0, retry 0, completed 9678, failed 260,
   cancelled 1816; cap 2, active 1/2, slot 0 `aether-18380`; 32,650-file manifest
-  sha `c506115e...`, state sha `20913077...`. During read-only observation
-  normal production activity occurred (producer enqueues plus worker
-  completions): final pending 76–85, processing 1, completed 9684 (+6), failed
-  260/cancelled 1816 unchanged, active job processed normally, one normal idle
-  unload at `14:55:31Z`, no new failures or kernel GPU errors. This was normal
-  queue activity, not investigation mutation.
+  sha `c506115e...`, state sha `20913077...`, compatibility `batch_status.json`
+  `c67329e0...`.
+- Interim `15:06:33Z`–`15:06:47Z` observation: active/running PID 18380,
+  `NRestarts=0`, `Result=success`, `MemoryCurrent=653,737,984` B,
+  `MemoryPeak=2,298,322,944` B, swap 0; queue first read pending 76, processing
+  1, retry 0, completed 9684, failed 260, cancelled 1816 (second read pending 85
+  with others unchanged), active job `4bd5ecf7-...`, 1/2 active workers; one
+  normal idle unload `14:55:31Z`; no new systemd failure/ROCm fault/kernel GPU
+  error/OOM match in 14:15–15:06; preserved failed record (sha `e30a56f8...`),
+  reservation (`a703b4cf...`), config, and compatibility export unchanged.
+- Persisted final snapshot `15:27:04Z`: active/running PID 18380,
+  `NRestarts=0`, `Result=success`, `MemoryCurrent=675,065,856` B,
+  `MemoryPeak=2,298,322,944` B, swap 0; queue pending 351, processing 1,
+  retry 1, completed 9691, failed 262, cancelled 1816; cap 2, active 1/2,
+  slot 0 PID 18380 job `87eebbe0-a3dd-49cc-8ac2-a23ca1aae25e`; state hash
+  `0cbf7854...`; preserved failed record `e30a56f8...`, reservation
+  `a703b4cf...`, config `e4d37bcd...`, compatibility `c67329e0...` unchanged.
+  Its filtered since-14:15 user/kernel journal queries emitted no systemd worker
+  failure, ROCm fault, kernel OOM, GPU reset, or page-fault lines. The two
+  additional failed records and one retry count are queue-level changes; exact
+  cause was not captured. No production observation is claimed after
+  `15:27:04Z`.
 
-### Evidence and deduplication
+### Evidence, coverage, deduplication, and reproducibility
 
 Raw evidence remains outside Git under
-`.../evidence/task048-rocm-stability-20261216T1410Z/` (baseline, logs,
-coredump inventory, `analysis/incident-events.tsv`,
-`analysis/incident-dedup.tsv`, `analysis/crash-recovery-mapping.tsv`,
-`analysis/final-health-snapshot.txt`). Only sanitized report/docs are committed.
+`/home/draeician/.local/share/local-transcribe/deploy-artifacts/20261215T0040Z-v0.10.0/evidence/task048-rocm-stability-20261216T1410Z/`
+(baseline, logs, coredump inventory, `analysis/crash-recovery-mapping.tsv`,
+`analysis/final-health-snapshot.txt`, plus the added methodology/script/output
+and `evidence-sha256-manifest.txt`). Only sanitized report/docs are committed.
 
-- Worker systemd journal: 19,708 lines, `2026-10-19T22:04:01Z`–`2026-12-16T12:53:10Z`,
-  159 starts, 147 unique failure timestamps, 146 scheduled restarts; sha
-  `85c43fb3...`.
-- Kernel journal: 5,897 lines, earliest retained `2026-10-25T15:27:57Z`;
-  sha `ed59953e...`.
-- Worker application log: 7,754 lines, 156 starts, 257 idle unloads
+- Worker systemd journal: captured `2026-12-16T14:24:44Z`; 19,708 lines;
+  content `2026-10-19T22:04:01Z`–`2026-12-16T12:53:10Z`; 159 starts, 147 unique
+  failure timestamps, 146 scheduled restarts; sha `85c43fb3...`.
+- Kernel journal: captured `2026-12-16T14:24:44Z`; 5,897 lines; content
+  `2026-10-25T15:27:57Z`–`2026-12-16T04:27:49Z`; sha `ed59953e...`.
+- Worker application log: captured `2026-12-16T14:24:44Z`; 7,754 lines; content
+  ends `2026-12-16T12:53:10Z`; 156 starts, 257 idle unloads
   (`2026-10-24 21:28:01`–`2026-12-16 12:53:10`), 343 job-failed lines (mixed
   categories), 33 CPU-fallback messages all Oct 19 22:17–23:31, 7
   duplicate-recovery warnings; sha `0e85d5cf...`.
-- Coredump stores: `coredumpctl` absent; `/var/crash`,
-  `/var/lib/systemd/coredump`, `/var/lib/apport/coredump` empty/readable;
-  apport enabled; `kernel.core_pattern` points to apport; no retained cores.
+- Coredump stores: inventory captured `2026-12-16T14:24:43Z`; `coredumpctl`
+  absent; `/var/crash`, `/var/lib/systemd/coredump`, `/var/lib/apport/coredump`
+  empty/readable; apport enabled; `kernel.core_pattern` points to apport; no
+  retained cores.
+- Post-12:53 coverage: raw worker journal/log content ends
+  `2026-12-16T12:53:10Z` and kernel content ends `2026-12-16T04:27:49Z`; there
+  is no continuous post-cutoff raw stream. Supplemental evidence is limited to
+  `queue/before-snapshot.txt` (`14:15:18Z`),
+  `baseline/tool-availability-and-service.txt` (`14:15:18Z`),
+  `baseline/host-os-gpu-identity.txt` (`14:16:30Z`),
+  `baseline/packages-runtime-process.txt` (`14:16:30Z`),
+  `baseline/memory-gpu-consumers-queue.txt` (`14:16:30Z`),
+  `baseline/rocm-libraries-and-wrapper.txt` (`14:18:02Z`),
+  `logs/retention-and-sizes.txt` (`14:23:34Z`),
+  `coredump/coredump-and-apport-inventory.txt` (`14:24:43Z`),
+  `baseline/other-gpu-consumer-and-system.txt` (`14:32:08Z`), the unsaved
+  interactive `15:06:33Z`–`15:06:47Z` check, and
+  `analysis/final-health-snapshot.txt` (`15:27:04Z`). These support
+  point-in-time statements at those times only, not complete event coverage
+  between 12:53:10Z and 15:27:04Z; no observation after 15:27:04Z is claimed.
 - Dedup: unique systemd failure timestamp + failing PID/context = one incident;
   repeated native dump/page-fault lines are not counted as separate crashes.
-  Crash-to-recovery destinations re-derived from next worker startup recovery
-  lines (35 retry, 1 failed for 36 core-dumps).
+  Crash-to-recovery destinations were re-derived directly from the next worker
+  startup recovery line (35 retry, 1 failed for 36 core-dumps), matching
+  `analysis/crash-recovery-mapping.tsv` row-for-row.
+- Exact reproducible methodology/commands are retained outside Git at
+  `analysis/methodology.md` with executable
+  `analysis/reproduce_incident_analysis.py` and output
+  `analysis/reconciliation-results.txt`. Reproduce from any directory with:
+
+  ```bash
+  python3 /home/draeician/.local/share/local-transcribe/deploy-artifacts/20261215T0040Z-v0.10.0/evidence/task048-rocm-stability-20261216T1410Z/analysis/reproduce_incident_analysis.py
+  ```
+
+  The script reads raw worker/systemd and kernel journals, extracts unique
+  `Failed with result '...'` records, builds systemd start-to-failure process
+  blocks, checks signatures/page-fault/OOM sets and timing/unload log presence,
+  and correlates each core-dump failure with earliest next worker start and
+  earliest `Recovered processing job <uuid> -> <dest>/` line within 120s; it
+  asserts 147 failure timestamps (74 exit-code, 37 oom-kill, 36 core-dump), 36
+  unique core-dump jobs, recovery destinations 35 retry/1 failed, and
+  crash-recovery mapping row equality. The original intermediate
+  `analysis/incident-events.tsv` and `analysis/incident-dedup.tsv` remain
+  preserved outside Git; the raw-log script and
+  `analysis/crash-recovery-mapping.tsv` are authoritative.
+- Full SHA-256 evidence manifest: `evidence-sha256-manifest.txt` outside Git
+  (19 entries, including methodology/script/reconciliation files, excluding
+  manifest itself), generated from the evidence root with
+  `find . -type f ! -name 'evidence-sha256-manifest.txt' -print0 | sort -z | xargs -0 sha256sum > evidence-sha256-manifest.txt`.
+  Manifest sha256 and verification results are recorded in the checks below.
 
 ### Findings
 
@@ -144,8 +208,9 @@ high-memory kernel-confirmed) + 36 ROCm core-dump.**
    included strata/tailscaled/lt. Confirmed worker host-memory OOM during long
    jobs; exact component/allocator unproven; long-audio correlation moderate,
    facts high confidence.
-4. **ROCm/HIP core-dumps (36, Oct 28 03:18:26–Dec 14 22:24:34):** every event
-   has ROCm `rocdevice.cpp:3576 Memory Fault Error` in CTranslate2 Thrust
+4. **ROCm/HIP core-dumps (36, Oct 28 03:18:26–Dec 14 22:24:34):** the 36
+   incidents share an observed signature (not a controlled reproduction): ROCm
+   `rocdevice.cpp:3576 Memory Fault Error` in CTranslate2 Thrust
    `hip_rocprim::__parallel_for` / `__fill` kernel, then `terminate` with
    `CUDA failed with error an illegal memory access` (23) or `device free
    failed: hipErrorIllegalAddress` (13), SIGABRT `code=dumped`; 36 matched
@@ -153,11 +218,13 @@ high-memory kernel-confirmed) + 36 ROCm core-dump.**
    matching `Process lt` PIDs), zero GPU reset/timeout lines. Date counts
    include **Dec 7=6, Dec 11=1, Dec 14=3** (also Nov6=3, Dec2=3). Recovery:
    35 retry, 1 failed (`8116b2f4` Nov5 04:51, 3/3; this job also had Nov5 OOMs).
-   All crashes occurred 0.2–11.1 min after a yt-dlp CLI start line; all 36 blocks
-   had >=1 yt-dlp job after last idle unload; 32/36 blocks logged an idle unload
-   (4 did not); runs after last unload 1–hundreds. Idle unload neither necessary
-   nor sufficient. Crashes pre-date `strata` (Oct28/30) and persisted through
-   Dec14 under v0.7/0.9 era; no retained core files.
+   Each crash followed the last recorded yt-dlp CLI line in its process block by
+   about 12s–42min; every block has recorded yt-dlp starts; 32/36 blocks contain
+   at least one recorded `Unloading idle model` line and 4 contain none. Absence
+   of a recorded unload line is not proof no unload occurred; no control group or
+   statistical test was performed, so presence/absence does not establish an
+   association or causal exclusion. Crashes pre-date `strata` (Oct28/30) and
+   persisted through Dec14 under v0.7/0.9 era; no retained core files.
 
 ### Source review and historical comparison
 
@@ -192,7 +259,8 @@ high-memory kernel-confirmed) + 36 ROCm core-dump.**
 ### Concurrency recommendation
 
 Keep effective Aether worker concurrency at **one active worker** (slot 0).
-Do not start a second worker while `strata` holds ~67 GB VRAM/100% GPU and
+Do not start a second worker while `strata` holds ~67 GB VRAM and `rocm-smi`
+reports device-wide GPU use 100% (per-process GPU utilization not measured) and
 ROCm/HIP faults plus long-audio OOM risk remain. All observed crashes occurred
 with a single active worker, so concurrency is not shown to be a past cause, but
 two workers would multiply host-memory and GPU-contention worst cases. If a hard
@@ -203,22 +271,56 @@ idle-unload, or `strata` changes.
 ### Deliverables and checks
 
 - Sanitized report: `docs/QUEUE_ROCM_WORKER_STABILITY_048.md`.
-- Updated `HANDOFF.md` and Decision Journal §38 in
-  `docs/QUEUE_DESIGN_DECISIONS.md`.
-- Only docs/task files staged; `.local-transcribe-wip` ignored and never staged;
-  raw host evidence remains outside Git.
-- Documentation/diff/secret checks: see closure note below; no source, tests,
-  dependency, version, ROCm, NFS, queue, service/config, or production changes.
+- Updated `HANDOFF.md`; Decision Journal §38 preserved and append-only §39
+  correction added in `docs/QUEUE_DESIGN_DECISIONS.md`.
+- Outside Git: `analysis/methodology.md`,
+  `analysis/reproduce_incident_analysis.py`,
+  `analysis/reconciliation-results.txt`, and full 19-entry
+  `evidence-sha256-manifest.txt` (manifest sha256 `ad1949c4...`) under the Task
+  048 evidence root; raw/sensitive host evidence not committed.
+- Only authorized docs/task files staged; `.local-transcribe-wip` ignored and
+  never staged.
+- No source, tests, dependency, version, ROCm, NFS, queue, service/config, or
+  production changes.
 
-**Checks (2026-12-16).** Documentation consistency check across report, task,
-`HANDOFF.md`, and Decision Journal §38: passed. `git diff --check` /
-`--cached --check`: clean. Secret scan of all staged files: 0 secret-pattern
-hits, 0 forbidden filenames. New files have final newlines and no trailing
-whitespace. Staged diff is documentation/task only (4 files); no source, tests,
-dependency, version, or production changes. Raw host evidence remains outside
-Git; ignored `.local-transcribe-wip` never staged.
+**Verification (coordinator review corrections, 2026-12-16).** Commands and
+results:
 
-**Task state / STOP.** Task 048 updated and moved from `wip/` to `review/` with
-internal status `review`; commit pushed on `investigate/rocm-worker-stability`.
-**STOP for coordinator review.** No implementation, remediation, merge, release,
-or branch cleanup.
+1. Reproducible extraction/dedup/recovery:
+   `python3 /home/draeician/.local/share/local-transcribe/deploy-artifacts/20261215T0040Z-v0.10.0/evidence/task048-rocm-stability-20261216T1410Z/analysis/reproduce_incident_analysis.py`
+   -> `RECONCILIATION_OK`; 147 unique failures (`exit-code=74`, `oom-kill=37`,
+   `core-dump=36`), 36 unique core-dump jobs, recovery destinations `retry=35`/
+   `failed=1` matching `crash-recovery-mapping.tsv` row-for-row, 360 page-fault
+   lines/36 PID clusters, 8 kernel OOM matches, 32/4 core blocks with/without
+   recorded idle-unload lines, worker log 7,754 lines/257 idle unloads/33
+   CPU-fallback messages, raw bounds verified.
+2. Manifest:
+   `(cd /home/draeician/.local/share/local-transcribe/deploy-artifacts/20261215T0040Z-v0.10.0/evidence/task048-rocm-stability-20261216T1410Z && sha256sum -c evidence-sha256-manifest.txt)`
+   -> 19/19 OK;
+   `sha256sum /home/draeician/.local/share/local-transcribe/deploy-artifacts/20261215T0040Z-v0.10.0/evidence/task048-rocm-stability-20261216T1410Z/evidence-sha256-manifest.txt`
+   -> `ad1949c47fddf11532bbba767d6bd33e17815324cfd46677bf5e2555c227dbce`.
+3. Documentation consistency check across report, task, `HANDOFF.md`, and
+   Decision Journal §38/§39 (counts/destinations, 15:06 vs 15:27 reconciliation,
+   post-12:53 coverage, idle-unload/GPU-use/signature qualifications,
+   methodology/manifest references): passed.
+4. `git diff --check` and `git diff --cached --check`: clean.
+5. Staged diff `git diff --cached --name-only`: exactly 4 authorized docs/task
+   files (`docs/QUEUE_ROCM_WORKER_STABILITY_048.md`,
+   `.crules/tasks/review/048-rocm-worker-stability.md`, `HANDOFF.md`,
+   `docs/QUEUE_DESIGN_DECISIONS.md`); no source/tests/dependency/version files.
+6. Repository documentation/secret/filename scan on staged added lines: 0 real
+   secret-pattern hits, 0 forbidden filenames; no raw logs/credentials staged.
+7. `.local-transcribe-wip` present locally/ignored with UTC start
+   `2026-12-16T16:07:19Z`, never staged; raw evidence remains outside Git.
+
+Limitations retained: raw worker stream ends `2026-12-16T12:53:10Z` (kernel
+`04:27:49Z`), so post-cutoff evidence is supplemental point-in-time only; kernel
+retention starts `2026-10-25T15:27:57Z`; no retained cores/`coredumpctl`; NFS
+clock offset ~6h07m; no per-process GPU utilization or per-job memory profiling;
+no controlled reproduction or statistical test.
+
+**Task state / STOP.** Task 048 remains in `.crules/tasks/review/` with internal
+status `review`; coordinator-review corrections committed as
+`docs: address ROCm stability investigation review findings` and pushed on
+`investigate/rocm-worker-stability`. **STOP for coordinator review.** No
+implementation, remediation, merge, release, or branch cleanup.

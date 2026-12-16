@@ -4,10 +4,11 @@
 |-------|-------|
 | Task | `ROCM-STABILITY-048` (Task 048) |
 | Host investigated | `aether` (read-only, SSH BatchMode only) |
-| Investigation window | 2026-10-19 through 2026-12-16 (baseline captured `2026-12-16T14:15Z`–`15:06Z`) |
+| Investigation window | 2026-10-19 through 2026-12-16 (baseline/supplemental `14:15:18Z`–`14:32:08Z`; interim interactive `15:06:33Z`–`15:06:47Z`; persisted final snapshot `15:27:04Z`) |
 | Branch / base | `investigate/rocm-worker-stability` from `f431c04d2df5ff9ec9db661c6662ad1c1137ce97` |
 | Production changes | None. Read-only investigation only. |
-| Raw evidence | Host-local outside Git; this report contains sanitized summaries only. |
+| Raw evidence | Host-local outside Git; this report contains sanitized summaries only. Evidence root: `/home/draeician/.local/share/local-transcribe/deploy-artifacts/20261215T0040Z-v0.10.0/evidence/task048-rocm-stability-20261216T1410Z/` |
+| Methodology / manifest | Outside Git in the evidence root: `analysis/methodology.md`, `analysis/reproduce_incident_analysis.py`, `analysis/reconciliation-results.txt`, and `evidence-sha256-manifest.txt` |
 
 ## 1. Executive summary
 
@@ -36,29 +37,43 @@ Key conclusions:
   All eight events cluster around three long-duration audio jobs (~9.4–9.9 hours)
   that were retried three times each before failing with `worker_interrupted`
   (`max attempts exceeded`). `strata` started Oct 30 19:51:44, just before this
-  series, but the kernel records show the OOM victim (`lt`) holding large
+  series; at baseline its KFD process row allocated ~66.95 GB VRAM and rocm-smi
+  reported device-wide GPU use 100% (per-process GPU utilization was not
+  measured). The kernel records show the OOM victim (`lt`) holding large
   anonymous memory itself; `strata` presence is a contributing-pressure question,
   not a standalone explanation.
-- The **36 ROCm core-dumps** are a single reproducible signature: `rocdevice.cpp`
+- The **36 ROCm core-dumps** share one observed signature across 36 independent
+  incidents (this is not a controlled reproduction): `rocdevice.cpp`
   `Memory Fault Error` inside CTranslate2's ROCm/HIP Thrust `__fill` kernel,
   followed by `terminate` (`illegal memory access` or `device free failed:
   hipErrorIllegalAddress`), SIGABRT, and `code=dumped`. Each has a matching kernel
   amdgpu page-fault cluster (10 page-fault records) and matching `Process lt` PID.
   The last events include Dec 7 (6), Dec 11 (1), and Dec 14 (3). There are no
   retained coredump files and no GPU reset/timeout kernel lines.
-- Idle model unload is **not sufficient or necessary** as an explanation for the
-  core-dumps: crashes occur before `strata` started, under every source revision
-  from ROCm enablement onward, and after 1 to hundreds of jobs since the last
-  unload; 4 of 36 crashing process lifetimes logged no idle unload.
+- Recorded idle-unload log lines do not establish idle unload as a cause of or
+  protection against the core-dumps: 32 of 36 crashing process lifetimes contain
+  at least one recorded `Unloading idle model` line and 4 contain none; every
+  crashing block contains at least one recorded `Running yt-dlp CLI` line.
+  Absence of a recorded unload line is not proof that no unload occurred; no
+  control group or statistical test was performed, so these presence/absence
+  observations do not establish an association or support causal exclusion.
+  Crashes began before `strata` started and span the ROCm-era source revisions.
 - Source comparison shows v0.10.0 (`910937e`) did not change worker loop, model
   cache, transcriber, job runner, or hardware behavior relative to v0.9.0. The
   Dec 14 core-dumps occurred before v0.10.0 cutover; no source-based reason exists
   to expect v0.10.0 alone to remove the ROCm fault.
-- **Current state:** production worker PID 18380 (v0.10.0) remained active with
-  `NRestarts=0`, `Result=success`, healthy memory (~2.3 GiB peak), shared lock +
-  slot 0, and no new failure/kernel GPU error during the investigation. Normal
-  production jobs arrived and completed during observation (queue counts changed
-  through producer/worker activity, not investigation actions).
+- **Current state:** production worker PID 18380 (v0.10.0) was observed active
+  with `NRestarts=0`, `Result=success`, `MemoryPeak=2,298,322,944` B, shared
+  lock + slot 0 at both the `15:06:33Z`–`15:06:47Z` interim read-only observation
+  and the persisted `15:27:04Z` final snapshot. Queue counts advanced normally
+  through producer/worker activity (not investigation actions): at 15:06 the
+  first read showed pending 76, processing 1, retry 0, completed 9684, failed
+  260, cancelled 1816 (a second read showed pending 85), while the persisted
+  15:27:04Z snapshot showed pending 351, processing 1, retry 1, completed 9691,
+  failed 262, cancelled 1816, with no systemd worker failure or kernel
+  OOM/GPU reset/page-fault match emitted by its since-14:15 filtered journal
+  queries. Exact cause of the two additional failed records and one retry record
+  was not captured. No production observation is claimed after 15:27:04Z.
 - **Concurrency recommendation:** keep effective Aether worker concurrency at
   **one active worker**. Do not start a second worker while `strata` is active
   and the ROCm fault / long-audio memory behavior are unresolved. As a separate
@@ -69,8 +84,11 @@ Key conclusions:
 
 ## 2. Current production baseline
 
-Baseline captured read-only on Aether at `2026-12-16T14:15Z–14:18Z`; final health
-snapshot at `2026-12-16T15:06Z`. Raw host output is stored outside Git.
+Baseline evidence was captured read-only on Aether at
+`2026-12-16T14:15:18Z`–`14:32:08Z`; an interim read-only observation was made at
+`15:06:33Z`–`15:06:47Z`; the persisted final snapshot
+(`analysis/final-health-snapshot.txt`) is dated `2026-12-16T15:27:04Z`. Raw host
+output is stored outside Git.
 
 ### Host, OS, GPU
 
@@ -110,27 +128,49 @@ snapshot at `2026-12-16T15:06Z`. Raw host output is stored outside Git.
 | FDs / maps | `/dev/kfd` + `/dev/dri/renderD128` open; 339 ROCm/HIP mappings |
 | Config hash / key settings | sha256 `e4d37bcddbc8a03471264cdcb7b57e470a072d4f33ff8e6972b75d34e1e5c299`; `max_workers: 2`, `expected_nfs_version: 3`; queue path/UUID unchanged; config mtime Nov 14 20:41 |
 | Mount | NFSv3 hard/TCP `local_lock=none`; NFS server clock ~6h07m behind client (file mtimes can look earlier than content timestamps; clocks not modified) |
-| Other GPU consumer | `strata` PID `104831` (container cgroup), started Oct 30 19:51:44; ~66.95 GB VRAM, GPU use 100%; also opens `/dev/kfd` and render node |
-| GPU memory | Worker ~255.7 MB VRAM; total used ~67.37 GB of ~103.08 GB |
+| Other GPU consumer | `strata` PID `104831` (container cgroup), started Oct 30 19:51:44; KFD per-process VRAM allocation ~66.95 GB; opens `/dev/kfd` and render node. `rocm-smi` reported device-wide GPU use 100%; per-process GPU utilization attributable to `strata` was not measured (KFD CU occupancy `UNKNOWN`) |
+| GPU memory | KFD per-process VRAM: worker ~255.7 MB; total device VRAM used ~67.37 GB of ~103.08 GB |
 | Queue baseline | pending 0, processing 0, retry 0, completed 9678, failed 260, cancelled 1816; cap 2; active 1/2; slot 0 `aether-18380` |
 | Queue hashes baseline | 32,650-file manifest `c506115e...`; worker state `20913077...`; compatibility `batch_status.json` `c67329e0...` |
 
-### Final read-only health check (`2026-12-16T15:06Z`)
+### Read-only health observations: interim 15:06 vs persisted final 15:27
+
+**Interim observation (`2026-12-16T15:06:33Z`–`15:06:47Z`).** This was an
+interactive read-only console check during the investigation and was not saved
+as a standalone evidence file; it is recorded here for reconciliation with the
+persisted snapshot.
 
 - Service active/running, PID 18380, `NRestarts=0`, `Result=success`,
   `MemoryCurrent=653,737,984` B, `MemoryPeak=2,298,322,944` B, swap 0.
-- Worker state heartbeat updated (`worker_id=aether-18380`, slot 0, active);
-  queue showed active job `4bd5ecf7-...`, 1/2 active workers.
-- Normal production activity had occurred since baseline: pending grew (76–85
-  pending in successive snapshots), processing 1, completed 9684 (+6), failed 260
-  and cancelled 1816 unchanged. This is normal producer/worker activity, not an
-  investigation mutation.
+- Queue at first read: pending 76, processing 1, retry 0, completed 9684,
+  failed 260, cancelled 1816; a second read minutes later in the same observation
+  showed pending 85 with the other counts unchanged; state heartbeat
+  `15:06:47Z`, active job `4bd5ecf7-...`, 1/2 active workers.
 - One normal idle unload occurred at `14:55:31Z`; no new systemd failure, ROCm
-  fault, kernel GPU error, or OOM appeared in the 14:15–15:06 window.
-- Config hash unchanged; preserved failed record (`failed/3ae4d3b8-...json`, sha
-  `e30a56f8...`) and reservation (`keys/...json`, sha `a703b4cf...`) unchanged;
-  compatibility export `batch_status.json` unchanged `c67329e0...`; NFS timestamp
-  offset accounted for without changing clocks.
+  fault, kernel GPU error, or OOM match appeared in the 14:15–15:06 window.
+- Config hash and preserved failed record (`failed/3ae4d3b8-...json`, sha
+  `e30a56f8...`), reservation (`keys/...json`, sha `a703b4cf...`), and
+  compatibility export `batch_status.json` (`c67329e0...`) were unchanged.
+
+**Persisted final snapshot (`analysis/final-health-snapshot.txt`, captured
+`2026-12-16T15:27:04Z`).** This is the separate later observation; its values
+differ because production queue activity continued between 15:06 and 15:27.
+
+- Service active/running, PID 18380, `NRestarts=0`, `Result=success`,
+  `MemoryCurrent=675,065,856` B, `MemoryPeak=2,298,322,944` B, swap 0.
+- Queue: pending 351, processing 1, retry 1, completed 9691, failed 262,
+  cancelled 1816; cap 2; active workers 1/2; slot 0 PID 18380 processing job
+  `87eebbe0-...`; worker state hash `0cbf7854...`.
+- Preserved failed record `e30a56f8...`, reservation `a703b4cf...`, config
+  `e4d37bcd...`, and compatibility export `c67329e0...` remained unchanged.
+- The snapshot command included filtered since-14:15 user-journal and kernel
+  queries for systemd worker failures, ROCm fault lines, kernel OOM, GPU reset,
+  and page-fault lines; those queries emitted no lines. The two additional failed
+  records and one retry record are queue-level count changes, not systemd service
+  failures; their exact cause was not captured in the snapshot and was not
+  investigated in this documentation-only review.
+- NFS timestamp offset was accounted for without changing clocks. No production
+  observation is claimed after `15:27:04Z`.
 
 ## 3. Evidence inventory, deduplication, and limitations
 
@@ -138,12 +178,38 @@ snapshot at `2026-12-16T15:06Z`. Raw host output is stored outside Git.
 
 | Source | Coverage / counts | Notes |
 |--------|-------------------|-------|
-| Worker systemd user journal | 19,708 lines; `2026-10-19T22:04:01Z`–`2026-12-16T12:53:10Z`; 159 starts, 147 unique failure timestamps, 146 scheduled restarts; sha `85c43fb3...` | Deduplicated by unique failure timestamp + failing PID/context; not raw line counts |
-| Kernel journal | 5,897 lines; earliest retained `2026-10-25T15:27:57Z`; sha `ed59953e...` | Oct 19–24 kernel context not retained; later OOM/page-fault correlation available |
-| Worker application log | 7,754 lines; 156 `Logging to:` starts; 257 idle unloads (first `2026-10-24 21:28:01`, last `2026-12-16 12:53:10`); 343 job-failed lines (mixed app/download/publish/interrupted errors); 33 CPU-fallback messages (all Oct 19 22:17–23:31); 7 duplicate-recovery warnings; sha `0e85d5cf...` | Job-failed count is not crash count |
-| Coredump stores | `coredumpctl` absent; `/var/crash`, `/var/lib/systemd/coredump`, `/var/lib/apport/coredump` empty/readable; apport enabled; `kernel.core_pattern` points to apport | No retained core files |
+| Worker systemd user journal | Captured `2026-12-16T14:24:44Z`; 19,708 lines; content `2026-10-19T22:04:01Z`–`2026-12-16T12:53:10Z`; 159 starts, 147 unique failure timestamps, 146 scheduled restarts; sha `85c43fb3...` | Deduplicated by unique failure timestamp + failing PID/context; not raw line counts |
+| Kernel journal | Captured `2026-12-16T14:24:44Z`; 5,897 lines; content `2026-10-25T15:27:57Z`–`2026-12-16T04:27:49Z`; sha `ed59953e...` | Oct 19–24 kernel context not retained; later OOM/page-fault correlation available |
+| Worker application log | Captured `2026-12-16T14:24:44Z`; 7,754 lines; content ends `2026-12-16T12:53:10Z`; 156 `Logging to:` starts; 257 idle unloads (first `2026-10-24 21:28:01`, last `2026-12-16 12:53:10`); 343 job-failed lines (mixed app/download/publish/interrupted errors); 33 CPU-fallback messages (all Oct 19 22:17–23:31); 7 duplicate-recovery warnings; sha `0e85d5cf...` | Job-failed count is not crash count |
+| Coredump stores | Inventory captured `2026-12-16T14:24:43Z`; `coredumpctl` absent; `/var/crash`, `/var/lib/systemd/coredump`, `/var/lib/apport/coredump` empty/readable; apport enabled; `kernel.core_pattern` points to apport | No retained core files |
 
-### Deduplication method
+### Evidence coverage after the 12:53 UTC raw-log cutoff
+
+The retained raw worker journal and worker application log end at
+`2026-12-16T12:53:10Z`; the retained kernel journal ends at
+`2026-12-16T04:27:49Z`. They do not contain a continuous post-12:53 stream.
+Evidence after that cutoff consists only of the following supplemental
+point-in-time captures/filtered queries under the evidence root:
+
+| Supplemental file (relative to evidence root) | Capture time (UTC) | Content / observation window |
+|-----------------------------------------------|--------------------|------------------------------|
+| `queue/before-snapshot.txt` | `2026-12-16T14:15:18Z` | Baseline config summary/hash, service fields, queue state |
+| `baseline/tool-availability-and-service.txt` | `2026-12-16T14:15:18Z` | Tool availability and user service status |
+| `baseline/host-os-gpu-identity.txt` | `2026-12-16T14:16:30Z` | OS/kernel/firmware/GPU identity |
+| `baseline/packages-runtime-process.txt` | `2026-12-16T14:16:30Z` | Packages/runtime, unit properties, worker process/fds/maps/locks |
+| `baseline/memory-gpu-consumers-queue.txt` | `2026-12-16T14:16:30Z` | Memory/swap, NFS mounts, rocm-smi KFD VRAM/device GPU use, queue baseline, lock/state hashes |
+| `baseline/rocm-libraries-and-wrapper.txt` | `2026-12-16T14:18:02Z` | ROCm library mappings and wrapper/runtime environment |
+| `logs/retention-and-sizes.txt` | `2026-12-16T14:23:34Z` | Journal retention/boot list, log sizes, coverage counts, coredump directories |
+| `coredump/coredump-and-apport-inventory.txt` | `2026-12-16T14:24:43Z` | Coredump directory inventory, apport/core_pattern, systemd coredump context |
+| `baseline/other-gpu-consumer-and-system.txt` | `2026-12-16T14:32:08Z` | Other GPU consumer (`strata`) process/cgroup details and system-journal strata excerpts |
+| Interactive read-only observation (not saved as a standalone evidence file) | `2026-12-16T15:06:33Z`–`15:06:47Z` | Interim service/queue/active-job check; values reconciled in section 2 and task record |
+| `analysis/final-health-snapshot.txt` | Captured `2026-12-16T15:27:04Z` | Persisted final service/queue/hash snapshot plus filtered since-14:15 user/kernel journal queries (no failure-signature matches emitted) |
+
+These captures support point-in-time statements at the listed times only; they
+do not establish continuous incident coverage between `12:53:10Z` and
+`15:27:04Z`, and no production observation is claimed after `15:27:04Z`.
+
+### Deduplication and reproducible methodology
 
 Each unique systemd failure timestamp (with its failing PID/context and matching
 worker log block) is one incident. Repeated journal lines from a single crash,
@@ -152,14 +218,64 @@ counted once per PID/timestamp cluster. Crash-to-recovery destinations were
 re-derived directly from the next worker startup recovery line, giving 35 retry
 and 1 terminal failure for the 36 core-dumps.
 
+Exact reproducible extraction, deduplication, and recovery-correlation
+methodology is retained outside Git at
+`.../evidence/task048-rocm-stability-20261216T1410Z/analysis/methodology.md`
+with executable script `analysis/reproduce_incident_analysis.py` and output
+`analysis/reconciliation-results.txt`. Run with:
+
+```bash
+python3 /home/draeician/.local/share/local-transcribe/deploy-artifacts/20261215T0040Z-v0.10.0/evidence/task048-rocm-stability-20261216T1410Z/analysis/reproduce_incident_analysis.py
+```
+
+The script reads `logs/worker-journal-raw.txt` and
+`logs/kernel-journal-raw.txt`, matches
+`Failed with result '([^']+)'` records, groups process blocks by systemd
+`Started local-transcribe-worker.service`, checks signature/page-fault/OOM
+sets, and joins each core-dump failure to the earliest next worker start plus
+the earliest `Recovered processing job <uuid> -> <dest>/` line within 120
+seconds; it asserts 147 unique failure timestamps (74 exit-code, 37 oom-kill,
+36 core-dump), 36 unique core-dump jobs, and recovery destinations 35 retry /
+1 failed matching `analysis/crash-recovery-mapping.tsv` row-for-row. The
+original intermediate `analysis/incident-events.tsv` and
+`analysis/incident-dedup.tsv` remain preserved outside Git; the raw-log script
+and `crash-recovery-mapping.tsv` are the authoritative extraction/recovery
+references for this report.
+
+A full SHA-256 manifest of all retained evidence files (19 entries, including
+the added methodology/script/reconciliation files, excluding the manifest
+itself; manifest sha256 `ad1949c4...`) is preserved outside Git at
+`.../evidence/task048-rocm-stability-20261216T1410Z/evidence-sha256-manifest.txt`.
+It was generated from the evidence root with:
+
+```bash
+find . -type f ! -name 'evidence-sha256-manifest.txt' -print0 \
+  | sort -z | xargs -0 sha256sum > evidence-sha256-manifest.txt
+```
+
 ### Evidence limitations
 
+- **Raw-stream cutoff:** raw worker journal/application-log content ends
+  `2026-12-16T12:53:10Z` and kernel content ends `2026-12-16T04:27:49Z`;
+  post-cutoff evidence is limited to the supplemental files/windows listed
+  above. The 15:27 filtered journal queries emitted no failure-signature matches,
+  but the absence of a continuous raw stream after 12:53 precludes a complete
+  event-by-event account in that interval.
 - **Kernel retention gap:** kernel journal starts `2026-10-25T15:27:57Z`, so the
   74 config failures (not kernel-related) and 29 Oct 20–24 OOM kills lack kernel
   OOM/page-fault records. The Oct 24 16:56:29 OOM event has no PID/worker-start
   block and only a 62.1M memory peak; treat it as a retained uncertainty.
 - **No core files:** no `coredumpctl`, empty coredump directories, no saved core;
   deeper native stack/registers beyond the journal dump cannot be inspected.
+- **No per-process GPU utilization:** `rocm-smi` reports device-wide GPU use
+  100%; KFD shows `strata` VRAM allocation ~66.95 GB and worker ~255.7 MB, but
+  per-process GPU utilization/occupancy is `UNKNOWN`, so `strata` numeric GPU
+  use is not measured.
+- **No controlled reproduction or statistical test:** the 36 native crashes
+  share an observed signature, not a controlled reproduction; idle-unload
+  findings are recorded log-line presence/absence only (4 blocks with no
+  recorded unload line are not proof no unload occurred), and no association or
+  causal exclusion is established.
 - **NFS timestamp skew:** NFS server clock is ~6h07m behind Aether; all timeline
   ordering uses journal timestamps, not file mtimes. Clocks were not changed.
 - **No active reproduction:** under the read-only safety constraints no GPU
@@ -248,7 +364,8 @@ system-wide pressure as a potential cofactor rather than a proven sole cause.
 
 ### 4.4 ROCm/HIP illegal-address core-dumps — 36 unique events
 
-Every event has the same signature:
+The 36 events share the following observed signature (repeat observation, not a
+controlled reproduction):
 
 - `:0:rocdevice.cpp:3576 ... Memory Fault Error [host: aether, GPU index: 0, ...]`
   in `thrust::THRUST_200805_400200_NS::hip_rocprim::__parallel_for::kernel<...>`
@@ -309,12 +426,14 @@ Dec 2 = 3, and other single/double days).
 | 35 | 2026-12-14T20:20:18Z | 4156054 | 3G | retry (`cbab3d95`) |
 | 36 | 2026-12-14T22:24:34Z | 4158190 | 17.4G | retry (`f4669a5d`) |
 
-Timing observations: each crash occurred 0.2–11.1 minutes after a
-`Running yt-dlp CLI` log line in the same process; every crashing process block
-had at least one yt-dlp job after its last idle unload; 32 of 36 blocks logged at
-least one idle unload, while 4 had none. The number of yt-dlp runs after the last
-unload before crash ranged from 1 (8 crashes) to hundreds. Idle unload is
-therefore correlated only loosely and is neither necessary nor sufficient.
+Timing/log-presence observations (descriptive only, not a controlled comparison):
+each crash followed the last recorded `Running yt-dlp CLI` line in its process
+block by about 12 seconds to 42 minutes (0.2–41.7 min); every crashing block
+contains at least one recorded yt-dlp line; 32 of 36 blocks contain at least one
+recorded idle-unload line, while 4 contain none. Absence of a recorded unload
+line is not proof that no unload occurred. These presence/absence observations
+do not establish a statistical association or support causal exclusion with
+respect to idle unload.
 
 ## 5. Source review and historical comparison
 
@@ -441,19 +560,23 @@ therefore correlated only loosely and is neither necessary nor sufficient.
   v0.7/0.9 era before and after `strata`, under single-worker operation, and
   persisted to the eve of v0.10.0 cutover.
 - **Supporting:** stack/error explicitly inside ROCm/CTranslate2 Thrust kernel;
-  the 36 clusters are identical and tightly PID/time matched; current libraries
+  the 36 clusters share the same observed signature and are tightly PID/time
+  matched (repeat observation, not controlled reproduction); current libraries
   include pipx ROCm `7.13.0a20260515` plus mapped system `/opt/rocm-7.2.0`
-  `librocm-core`; idle unload frees model by refcount and 32/36 process blocks
-  had unloads before crashes; `strata` shares GPU resources from Oct 30 onward.
+  `librocm-core`; idle unload frees model by refcount, and 32/36 process blocks
+  contain at least one recorded unload line before the crash; `strata` shares
+  GPU resources from Oct 30 onward (VRAM allocation measured; per-process GPU
+  utilization not measured).
 - **Contradictory/missing:** first crashes predate `strata`; 4 crashing process
-  lifetimes had no idle unload and crashes occurred after anywhere from 1 to
-  hundreds of jobs; no coredump/backtrace beyond journal dump; no failure
-  reproduction permitted; recent v0.10.0 run has been clean for ~11h, showing
-  intermittent rather than deterministic behavior. No evidence a single idle
-  unload, concurrency cap, or strata start explains all events.
+  lifetimes contain no recorded idle-unload line (not proof no unload occurred),
+  and recorded yt-dlp starts occurred throughout the blocks; no coredump/backtrace
+  beyond journal dump; no failure reproduction permitted; recent v0.10.0 run
+  has been clean for ~11h, consistent with intermittent rather than deterministic
+  behavior. These observations do not establish or exclude an idle-unload
+  association and do not identify a single cause for all events.
 - **Confidence:** high in proximate fault/component attribution; medium that ROCm
   SDK/CTranslate2/gfx1151 interaction is root cause; low on specific trigger.
-  **Current relevance:** high (last event Dec 14 22:24:34, ~29h before baseline;
+  **Current relevance:** high (last event Dec 14 22:24:34, ~40h before baseline capture;
   code path unchanged in v0.10.0).
 - **Safest next step:** with coordinator approval, make one non-invasive
   diagnostic change first: retain/collect a coredump on next incidental fault
@@ -493,21 +616,24 @@ therefore correlated only loosely and is neither necessary nor sufficient.
    admission/guardrail change rather than bundling with GPU fixes.
 5. **Concurrency recommendation:** maintain **effective active concurrency = 1**
    on Aether (current 1/2 active slot is appropriate). Do not add a second worker
-   while `strata` holds ~67 GB VRAM/100% GPU and ROCm/HIP faults plus long-audio
-   OOM risk remain. No incident is attributable to multi-worker concurrency (all
-   observed crashes occurred with a single active worker), but allowing a second
-   worker multiplies worst-case host anon memory and GPU contention. If the
-   coordinator wants a hard configuration guardrail, change `max_workers` from 2
-   to 1 alone in a separately approved change; do not combine it with ROCm,
-   CTranslate2, model-lifecycle, or `strata` changes.
+   while `strata` holds ~67 GB VRAM and `rocm-smi` reports device-wide GPU use
+   100% (per-process GPU utilization not measured) and ROCm/HIP faults plus
+   long-audio OOM risk remain. No incident is attributable to multi-worker
+   concurrency (all observed crashes occurred with a single active worker), but
+   allowing a second worker multiplies worst-case host anon memory and GPU
+   contention. If the coordinator wants a hard configuration guardrail, change
+   `max_workers` from 2 to 1 alone in a separately approved change; do not
+   combine it with ROCm, CTranslate2, model-lifecycle, or `strata` changes.
 
 ## 8. Bottom line for coordinator review
 
 The evidence supports four distinct historical incidents, not one ROCm
 instability label. The configuration failure is resolved; early OOM kills lack
 kernel evidence; high-memory OOM kills are confirmed and correlated with
-long-duration jobs; ROCm core-dumps are a recurring, identical CTranslate2/HIP
-Thrust illegal-address signature through Dec 14 that v0.10.0 did not
-behaviorally change. Production is currently healthy and unchanged. Recommend
-review before any remediation, with concurrency kept at one active worker and
-diagnostic changes staged one at a time.
+long-duration jobs; ROCm core-dumps show a recurring observed CTranslate2/HIP
+Thrust illegal-address signature through Dec 14 (repeat observation, not a
+controlled reproduction) that v0.10.0 did not behaviorally change. At the last
+persisted observation (`2026-12-16T15:27:04Z`) production was healthy and
+config/preserved artifacts were unchanged; no observation after that time is
+claimed. Recommend review before any remediation, with concurrency kept at one
+active worker and diagnostic changes staged one at a time.
